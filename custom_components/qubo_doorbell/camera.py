@@ -99,12 +99,22 @@ class QuboLiveCamera(QuboEntity, Camera):
         motion = getattr(self._device, "_ha_motion_capture", None)
         if motion is not None and motion._busy:
             raise HomeAssistantError("Qubo motion capture is in progress; retry shortly.")
-        # HA HLS uses async_create_stream; HomeKit may call this method directly.
-        # Avoid opening a second Qubo cloud source while a viewer is active.
-        if self._cloud_session_open and self.has_active_viewer:
-            if self.stream is not None:
-                raise HomeAssistantError("A Qubo viewer already owns the cloud stream")
-            raise HomeAssistantError("Another Qubo client is using the cloud stream")
+        # HomeKit calls this method directly, sometimes more than once for the
+        # same camera. Do not treat our own direct source lease as a competing
+        # client: replace the old owned cloud session instead.
+        #
+        # A *running HA HLS worker* is different: starting a second FFmpeg
+        # consumer would interrupt it on Qubo's single-consumer cloud relay.
+        if (
+            self.stream is not None
+            and not self._source_is_direct
+            and not getattr(self, "_inside_create", False)
+            and self.has_active_viewer
+        ):
+            raise HomeAssistantError(
+                "Home Assistant is already playing this Qubo camera. "
+                "Close that live view before opening Apple Home."
+            )
         self._starting = True
         try:
             async with self._session_gate.lock:
@@ -112,6 +122,9 @@ class QuboLiveCamera(QuboEntity, Camera):
                 # Explicitly tear down only the old session this entity owns.
                 old_session = self._session_id
                 self._session_id = None
+                self._cloud_session_open = False
+                self._source_url = None
+                self._source_is_direct = False
                 if old_session is not None:
                     try:
                         async with asyncio.timeout(STOP_TIMEOUT):
@@ -150,7 +163,10 @@ class QuboLiveCamera(QuboEntity, Camera):
             if not self._live_enabled:
                 return None
             if self.stream is not None:
-                if self.has_active_viewer:
+                # A direct HomeKit request may have superseded the old HA
+                # source while its Stream object still exists. Do not return
+                # that stale stream; renew it for the new HA viewing request.
+                if self.has_active_viewer and not self._source_is_direct:
                     return self.stream
                 # Reuse the registered HA Stream object; avoid accumulating
                 # stopped Stream objects and expired URLs in hass.data.
