@@ -111,9 +111,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _on_auth_failure() -> None:
         _LOGGER.warning("Qubo session expired; re-logging in")
         try:
-            await auth.login_with_email(
-                entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD], device_attribute="Home Assistant"
-            )
+            async with asyncio.timeout(CLOUD_LOGIN_TIMEOUT):
+                await auth.login_with_email(
+                    entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD],
+                    device_attribute="Home Assistant",
+                )
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("Qubo re-login failed (%s)", type(err).__name__)
             entry.async_start_reauth(hass)
@@ -130,7 +132,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             await auth.get_valid_access_token()
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Qubo token refresh failed: %s", err)
+            _LOGGER.warning("Qubo token refresh failed (%s)", type(err).__name__)
             await _on_auth_failure()
 
     entry.async_on_unload(async_track_time_interval(hass, _keep_token_fresh, timedelta(minutes=20)))
