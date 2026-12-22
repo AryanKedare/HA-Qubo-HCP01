@@ -63,6 +63,49 @@ and **fully restart Home Assistant** so it installs the updated requirement.
 If the warning persists, check the installed qubopy version and share a
 redacted, fresh trace. See [issue #2](https://github.com/AryanKedare/Qubo-Camera/issues/2).
 
+## Troubleshooting: stuck on "Connecting" / no logs (v0.5.3)
+
+In v0.5.2 and earlier, Home Assistant waited for the Qubo MQTT listener
+**before** creating any devices. If Qubo's MQTT broker or TCP connection was
+unavailable, the integration could remain stuck on "Connecting" without
+a useful message.
+
+**In v0.5.3**, REST authentication and discovery each have explicit
+timeouts (30 and 45 seconds). Camera, visitor image, and sensor entities
+are set up before MQTT connects. MQTT now runs as a background task with
+a 30-second connection/subscription deadline and a one-minute retry delay.
+
+- If Qubo REST login and discovery work, the integration can load its
+  entities even if MQTT is down. Live video may still work.
+- **Ring and motion notifications depend on MQTT** and will not update until
+  the event listener connects. This also prevents motion-triggered HKSV
+  recording while MQTT is disconnected.
+- If cloud authentication or device discovery fails, Home Assistant will
+  report a bounded setup failure rather than waiting indefinitely.
+- The MQTT worker logs a **warning** after a connection attempt fails; a
+  successful setup is logged at INFO.
+
+For additional progress logs, enable the integration's logger in
+`configuration.yaml` (merge with your existing logger configuration):
+
+```yaml
+logger:
+  logs:
+    custom_components.qubo_doorbell: debug
+```
+
+Restart Home Assistant completely after replacing
+`/config/custom_components/qubo_doorbell`. Inspect
+**Settings → System → Logs**. Do **not** paste your credentials or
+signed RTSPS URLs when reporting errors.
+
+If the Qubo integration shows as **loaded** but the **camera card** itself
+stays on "Connecting", that is a different streaming issue: open the
+camera by itself, close other Qubo players, and report a redacted
+`custom_components.qubo_doorbell.camera` warning if one appears.
+
+See [issue #3](https://github.com/AryanKedare/Qubo-Camera/issues/3).
+
 ## Apple Home and HomeKit Secure Video
 
 See **[Apple HomeKit / HKSV setup and limitations](docs/homekit-secure-video.md)**. An Apple TV 4K home hub, iCloud+, HA 2026.12+, motion sensor, and an accessory-mode HomeKit camera are required. The Qubo cloud source is **single-consumer**: two independent RTSP clients (such as HA and HKSV recording) can conflict. This repository does **not** claim tested simultaneous HA + HKSV recording or uninterrupted iCloud recording. Use an independently verified local restreamer for multiple upstream clients.
