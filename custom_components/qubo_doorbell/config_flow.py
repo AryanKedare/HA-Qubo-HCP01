@@ -1,7 +1,6 @@
 """Config flow for Qubo Doorbell."""
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 from typing import Any
 import uuid
@@ -15,8 +14,6 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from qubopy import QuboAuth, QuboAuthError, QuboClient, QuboConnectionError
 
 from .const import (
-    CLOUD_DISCOVERY_TIMEOUT,
-    CLOUD_LOGIN_TIMEOUT,
     CONF_DEVICE_ID,
     CONF_HISTORY_ENABLED,
     CONF_HISTORY_FOLDER,
@@ -44,10 +41,8 @@ SCHEMA = vol.Schema({vol.Required(CONF_EMAIL): str, vol.Required(CONF_PASSWORD):
 async def _validate(hass, email: str, password: str, device_id: str) -> tuple[str, list[str]]:
     session = async_get_clientsession(hass)
     auth = QuboAuth(device_id=device_id, session=session)
-    async with asyncio.timeout(CLOUD_LOGIN_TIMEOUT):
-        tokens = await auth.login_with_email(email, password, device_attribute="Home Assistant")
-    async with asyncio.timeout(CLOUD_DISCOVERY_TIMEOUT):
-        devices = await QuboClient(auth, session=session).get_all_devices()
+    tokens = await auth.login_with_email(email, password, device_attribute="Home Assistant")
+    devices = await QuboClient(auth, session=session).get_all_devices()
     return tokens.user_uuid, [f"{d.info.name} ({d.info.model})" for d in devices]
 
 
@@ -71,7 +66,7 @@ class QuboDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             except QuboAuthError:
                 errors["base"] = "invalid_auth"
-            except (QuboConnectionError, OSError, TimeoutError):
+            except (QuboConnectionError, OSError):
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001
                 errors["base"] = "unknown"
@@ -100,10 +95,8 @@ class QuboDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             except QuboAuthError:
                 errors["base"] = "invalid_auth"
-            except (QuboConnectionError, OSError, TimeoutError):
+            except (QuboConnectionError, OSError):
                 errors["base"] = "cannot_connect"
-            except Exception:  # noqa: BLE001
-                errors["base"] = "unknown"
             else:
                 return self.async_update_reload_and_abort(
                     entry, data={**entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
