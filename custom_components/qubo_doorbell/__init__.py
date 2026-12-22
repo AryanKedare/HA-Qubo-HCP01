@@ -17,15 +17,21 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.event import async_track_time_interval
 from qubopy import QuboAuth, QuboAuthError, QuboClient, QuboConnectionError, QuboMqttListener
 
-from .const import CONF_DEVICE_ID, DOMAIN, EVENT_QUBO, MAX_EVENT_LOG, SIGNAL_EVENT
+from .const import (
+    CLOUD_DISCOVERY_TIMEOUT,
+    CLOUD_LOGIN_TIMEOUT,
+    CONF_DEVICE_ID,
+    DOMAIN,
+    EVENT_QUBO,
+    MAX_EVENT_LOG,
+    SIGNAL_EVENT,
+)
 from .entity import is_camera_like
 from .motion import MotionCapture
 from .mqtt_runtime import async_connect_mqtt, MQTT_STOP_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.IMAGE, Platform.CAMERA]
-AUTH_TIMEOUT = 30
-DISCOVERY_TIMEOUT = 45
 
 
 class QuboRuntime:
@@ -47,13 +53,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     auth = QuboAuth(device_id=entry.data[CONF_DEVICE_ID], session=session)
     _LOGGER.info("Qubo setup: authenticating with cloud")
     try:
-        async with asyncio.timeout(AUTH_TIMEOUT):
+        async with asyncio.timeout(CLOUD_LOGIN_TIMEOUT):
             await auth.login_with_email(
                 entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD],
                 device_attribute="Home Assistant",
             )
     except TimeoutError as err:
-        _LOGGER.warning("Qubo cloud login timed out after %ds", AUTH_TIMEOUT)
+        _LOGGER.warning("Qubo cloud login timed out after %ds", CLOUD_LOGIN_TIMEOUT)
         raise ConfigEntryNotReady("Qubo cloud login timed out") from err
     except QuboAuthError as err:
         raise ConfigEntryAuthFailed("Qubo cloud login rejected credentials") from err
@@ -65,10 +71,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _LOGGER.info("Qubo setup: discovering devices")
     client = QuboClient(auth, session=session)
     try:
-        async with asyncio.timeout(DISCOVERY_TIMEOUT):
+        async with asyncio.timeout(CLOUD_DISCOVERY_TIMEOUT):
             all_devices = await client.get_all_devices()
     except TimeoutError as err:
-        _LOGGER.warning("Qubo cloud device discovery timed out after %ds", DISCOVERY_TIMEOUT)
+        _LOGGER.warning("Qubo cloud device discovery timed out after %ds", CLOUD_DISCOVERY_TIMEOUT)
         raise ConfigEntryNotReady("Qubo cloud device discovery timed out") from err
     except (QuboAuthError, QuboConnectionError, OSError) as err:
         raise ConfigEntryNotReady(
