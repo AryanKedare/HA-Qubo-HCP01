@@ -1,0 +1,7 @@
+homeassistant==2026.12.3
+qubopy==0.3.6
+pytest==9.2.0
+pytest-asyncio==1.5.0
+av==19.0.2
+numpy==2.3.2
+PyTurboJPEG==1.8.3

@@ -1,0 +1,97 @@
+{
+  "title": "Qubo HCP01",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your Qubo account",
+        "description": "Choose how to sign in to the account that owns your cameras.",
+        "menu_options": {
+          "email": "Email and password",
+          "phone": "Phone and SMS code"
+        }
+      },
+      "devices": {
+        "title": "Choose your cameras",
+        "description": "Select the HCP01 cameras to add to Home Assistant.",
+        "data": {
+          "device_ids": "Cameras"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Qubo again",
+        "description": "Your Qubo session needs to be renewed. Sign in to the same account used to add these cameras. Your password will not be saved.",
+        "data": {
+          "email": "Email address",
+          "password": "Password"
+        }
+      },
+      "email": {
+        "title": "Sign in with email",
+        "description": "Enter the email address and password linked to your Qubo account. For session renewal, use the same account as before. Your password is used to sign in and is not saved.",
+        "data": {
+          "email": "Email address",
+          "password": "Password"
+        }
+      },
+      "reauth_method": {
+        "title": "Sign in to Qubo again",
+        "description": "Renew the session for the same Qubo account used to add these cameras.",
+        "menu_options": {
+          "reauth_confirm": "Email and password",
+          "phone": "Phone and SMS code"
+        }
+      },
+      "phone": {
+        "title": "Sign in with your phone",
+        "description": "Enter the international dialing code and your phone number without that prefix. Submitting this form asks Qubo to send an SMS verification code.",
+        "data": {
+          "isd_code": "International dialing code",
+          "phone": "Phone number"
+        }
+      },
+      "otp": {
+        "title": "Verify your phone",
+        "description": "Enter the SMS code sent by Qubo. The code is used for this sign-in and is not saved.",
+        "data": {
+          "otp": "Verification code"
+        }
+      },
+      "profile": {
+        "title": "Choose your Qubo account",
+        "description": "Choose the account that owns your HCP01 cameras, then continue.",
+        "data": {
+          "profile_index": "Account"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Qubo rejected the login. Check your account and try again.",
+      "cannot_connect": "Could not reach Qubo. Check your internet connection and try again.",
+      "invalid_response": "Qubo returned an unexpected response. Try again later.",
+      "no_refresh_token": "Qubo did not issue a renewable session. Restart sign-in or try another supported sign-in method.",
+      "no_devices_selected": "Select at least one camera.",
+      "invalid_device": "Select cameras from the discovered list.",
+      "invalid_phone": "Enter a phone number using digits and an international dialing code starting with +.",
+      "otp_request_failed": "Qubo could not send a code. Check the phone number and try again later.",
+      "invalid_otp": "Qubo rejected the code. Check the SMS and try again, or restart sign-in to request a new code.",
+      "invalid_profile": "Choose an account from the list."
+    },
+    "abort": {
+      "already_configured": "This Qubo account is already configured.",
+      "no_supported_devices": "Qubo returned no HCP01 cameras. Confirm the cameras belong to this account, check connectivity, and try again.",
+      "unique_id_mismatch": "Sign in to the same Qubo account used for these cameras."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Camera settings",
+        "description": "Choose the update interval and live video quality.",
+        "data": {
+          "poll_interval": "Update interval in seconds (30–300)",
+          "quality": "Live video quality"
+        }
+      }
+    }
+  }
+}

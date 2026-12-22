@@ -1,0 +1,32 @@
+name: HCP01 beta
+
+on:
+  push:
+    paths:
+      - 'experiments/hcp01/**'
+      - '.github/workflows/hcp01.yml'
+  pull_request:
+    paths:
+      - 'experiments/hcp01/**'
+      - '.github/workflows/hcp01.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.2'
+          cache: pip
+          cache-dependency-path: experiments/hcp01/requirements-test.txt
+      - name: Install pinned Home Assistant test runtime
+        run: python -m pip install -r experiments/hcp01/requirements-test.txt
+      - name: Compile HCP01 source
+        run: python -m compileall -q experiments/hcp01/custom_components experiments/hcp01/tests
+      - name: Run offline HCP01 tests
+        run: python -m pytest -c experiments/hcp01/pytest.ini experiments/hcp01/tests -q

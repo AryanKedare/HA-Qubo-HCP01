@@ -1,0 +1,200 @@
+"""Authenticated cloud polling and bounded HCP01 control operations."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import timedelta
+import logging
+from typing import Any
+from urllib.parse import urlsplit
+
+from qubopy import QuboClient
+from qubopy.devices.camera import QuboCamera
+from qubopy.exceptions import QuboAuthError, QuboError
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .auth import async_persist_tokens
+from .api import async_write_attribute
+from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, DOMAIN
+from .state import CameraState, DetectionTracker, as_bool, parse_shadow, supported_model
+from .stream_identity import stream_user_app_id
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
+    """Keep confirmed reported state; writes are never applied optimistically."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: QuboClient) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            config_entry=entry,
+            update_interval=timedelta(seconds=entry.options.get(CONF_POLL_INTERVAL, 60)),
+        )
+        self.entry = entry
+        self.client = client
+        self.devices: dict[str, QuboCamera] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._stream_sessions: dict[str, set[str]] = {}
+        self.stream_user_app_ids: dict[str, str] = {}
+        self._detection_trackers: dict[str, DetectionTracker] = {}
+        self.events_available: dict[str, bool] = {}
+        self._closed = False
+
+    async def async_discover(self) -> None:
+        async with asyncio.timeout(45):
+            devices = await self.client.get_all_devices()
+        selected = set(self.entry.data[CONF_DEVICE_IDS])
+        self.devices = {
+            dev.device_id: dev if isinstance(dev, QuboCamera) else QuboCamera(dev.info, self.client, dev.shadow)
+            for dev in devices
+            if supported_model(dev.model)
+            and dev.device_id in selected
+        }
+        if selected - self.devices.keys():
+            raise UpdateFailed("A selected HCP01 was not returned by cloud discovery")
+        self._locks = {key: asyncio.Lock() for key in self.devices}
+        self._detection_trackers = {key: DetectionTracker() for key in self.devices}
+        self.stream_user_app_ids = {
+            key: identity for key, device in self.devices.items()
+            if (identity := stream_user_app_id(devices, device)) is not None
+        }
+
+    async def _async_update_data(self) -> dict[str, CameraState]:
+        result: dict[str, CameraState] = {}
+        for key, device in self.devices.items():
+            try:
+                async with asyncio.timeout(30):
+                    shadow = await device.refresh()
+                result[key] = parse_shadow(shadow)
+            except QuboAuthError as err:
+                raise ConfigEntryAuthFailed("Qubo session expired; sign in again") from err
+            except (QuboError, TimeoutError, ValueError, TypeError):
+                old = (self.data or {}).get(key, CameraState())
+                result[key] = CameraState(attributes=old.attributes, available=False)
+        # The unit-scoped OOI route has a GET annotation in the APK. No guessed
+        # time-range or pagination parameters are sent. Poll only for enabled
+        # detection entities, and never turn a historical event into a latch.
+        event_units: dict[str, list[str]] = {}
+        for item in self.async_contexts():
+            if not isinstance(item, tuple) or len(item) != 2:
+                continue
+            key, context = item
+            if context == "detection" and key in self.devices:
+                event_units.setdefault(self.devices[key].unit_id, []).append(key)
+        for unit_id, device_ids in event_units.items():
+            try:
+                async with asyncio.timeout(30):
+                    records = await self.client.get_ooi_events(unit_id)
+                for key in device_ids:
+                    events = self._detection_trackers[key].consume(records, key)
+                    result[key] = replace(result[key], detections=events)
+                    self.events_available[key] = True
+            except QuboAuthError as err:
+                raise ConfigEntryAuthFailed("Qubo session expired; sign in again") from err
+            except (QuboError, TimeoutError, ValueError, TypeError):
+                for key in device_ids:
+                    self.events_available[key] = False
+        async_persist_tokens(self.hass, self.entry, self.client.auth)
+        if not result or not any(state.available for state in result.values()):
+            raise UpdateFailed("Could not read the selected HCP01 camera state")
+        return result
+
+    async def async_write(self, device_id: str, service: str, attribute: str, value: str) -> None:
+        """Write using the client's string attribute envelope, then read the result."""
+        if not self.data[device_id].available:
+            raise HomeAssistantError("Camera state is unavailable")
+        async with self._locks[device_id]:
+            try:
+                async with asyncio.timeout(30):
+                    await async_write_attribute(self.client, self.devices[device_id], service, attribute, value)
+            except QuboAuthError as err:
+                self.entry.async_start_reauth(self.hass)
+                raise HomeAssistantError("Qubo sign-in is required") from err
+            except (QuboError, TimeoutError) as err:
+                raise HomeAssistantError("Qubo rejected the setting or did not respond") from err
+            finally:
+                async_persist_tokens(self.hass, self.entry, self.client.auth)
+        await self.async_request_refresh()
+
+    async def async_command(self, device_id: str, command: str) -> None:
+        """Only the four app PTZ commands and the declared reboot are exposed."""
+        if command in ("moveUp", "moveDown", "moveLeft", "moveRight"):
+            service = "panTiltControl"
+            if as_bool(self.data[device_id].get("cameraFunction", "state")) is not True:
+                raise HomeAssistantError("Confirm the camera is active with privacy mode off before moving it")
+        elif command == "reboot":
+            service = "deviceReboot"
+        else:
+            raise HomeAssistantError("Unsupported camera command")
+        device = self.devices[device_id]
+        handle = device.info.extra_data.get("handleName")
+        if not isinstance(handle, str) or not handle:
+            raise HomeAssistantError("Cloud discovery did not provide the camera handleName")
+        async with self._locks[device_id]:
+            try:
+                async with asyncio.timeout(30):
+                    await device.send_service_command(service, command, handle_name=handle)
+            except QuboAuthError as err:
+                self.entry.async_start_reauth(self.hass)
+                raise HomeAssistantError("Qubo sign-in is required") from err
+            except (QuboError, TimeoutError) as err:
+                raise HomeAssistantError("Qubo rejected the command or did not respond") from err
+            finally:
+                async_persist_tokens(self.hass, self.entry, self.client.auth)
+        await self.async_request_refresh()
+
+    async def async_stream_source(self, device_id: str) -> str | None:
+        """Mint a fresh cloud URL when HA opens/reconnects its shared stream."""
+        state = self.data.get(device_id)
+        if state is None or not state.available:
+            return None
+        if as_bool(state.get("cameraFunction", "state")) is not True:
+            return None
+        async with self._locks[device_id]:
+            try:
+                async with asyncio.timeout(30):
+                    kwargs = {"quality": self.entry.options.get(CONF_QUALITY, "high")}
+                    if identity := self.stream_user_app_ids.get(device_id):
+                        kwargs["user_app_id"] = identity
+                    url = await self.devices[device_id].start_stream(**kwargs)
+                parsed = urlsplit(str(url))
+                if parsed.scheme not in ("rtsp", "rtsps") or not parsed.hostname:
+                    raise HomeAssistantError("Qubo did not return a usable stream URL")
+                if session_id := getattr(url, "app_session_id", None):
+                    self._stream_sessions.setdefault(device_id, set()).add(session_id)
+                return str(url)
+            except QuboAuthError as err:
+                self.entry.async_start_reauth(self.hass)
+                raise HomeAssistantError("Qubo sign-in is required") from err
+            except (QuboError, TimeoutError) as err:
+                raise HomeAssistantError("The Qubo live stream could not be opened") from err
+            finally:
+                async_persist_tokens(self.hass, self.entry, self.client.auth)
+
+    async def async_shutdown(self) -> None:
+        """Close cloud stream leases without closing HA's shared HTTP session."""
+        await super().async_shutdown()
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            async with asyncio.timeout(10):
+                for key, sessions in self._stream_sessions.items():
+                    for session_id in sessions:
+                        await self.devices[key].stop_stream(
+                            app_session_id=session_id,
+                            quality=self.entry.options.get(CONF_QUALITY, "high"),
+                            user_app_id=self.stream_user_app_ids.get(key),
+                        )
+        except (QuboError, TimeoutError):
+            pass
+        self._stream_sessions.clear()
+        await self.client.close()

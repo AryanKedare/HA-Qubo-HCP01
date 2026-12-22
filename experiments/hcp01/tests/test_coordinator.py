@@ -1,0 +1,136 @@
+"""Availability isolation, authentication errors, and stream cleanup."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from qubopy.exceptions import QuboAuthError, QuboConnectionError
+from qubopy.models import DeviceShadow, LiveStreamUrl
+from qubopy.devices.base import QuboDevice
+from qubopy.models import DeviceModelInfo
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
+
+from custom_components.qubo_hcp01.coordinator import QuboCoordinator
+from custom_components.qubo_hcp01.state import Attribute, CameraState, DetectionTracker
+
+
+async def test_real_ha_coordinator_constructor_and_shutdown(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    entry = ConfigEntry(
+        version=1, minor_version=1, domain="qubo_hcp01", title="Test", source="user",
+        data={"device_ids": ["cam"]}, options={}, unique_id="account", discovery_keys={},
+        subentries_data=(),
+    )
+    client = SimpleNamespace(close=AsyncMock())
+    coordinator = QuboCoordinator(hass, entry, client)
+    assert coordinator.update_interval.total_seconds() == 60
+    await coordinator.async_shutdown()
+    assert coordinator._shutdown_requested is True
+    client.close.assert_awaited_once()
+    await hass.async_stop()
+
+
+@pytest.fixture
+def co(monkeypatch):
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_persist_tokens", Mock())
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_write_attribute", AsyncMock())
+    result = object.__new__(QuboCoordinator)
+    result.hass = SimpleNamespace()
+    result.entry = SimpleNamespace(options={}, async_start_reauth=Mock())
+    result.client = SimpleNamespace(auth=SimpleNamespace(), close=AsyncMock())
+    result.devices = {"cam": SimpleNamespace(refresh=AsyncMock(
+        return_value=DeviceShadow(reported={"cameraFunction": {"state": "enable"}})
+    ), start_stream=AsyncMock(return_value=LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="session")),
+        stop_stream=AsyncMock(), unit_id="unit", info=SimpleNamespace(extra_data={"handleName": "handle"}),
+        send_service_command=AsyncMock(), write_attribute=AsyncMock())}
+    result.data = {"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})}
+    result._listeners = {}
+    result._locks = {"cam": asyncio.Lock()}
+    result._stream_sessions = {}
+    result.stream_user_app_ids = {}
+    result._detection_trackers = {"cam": DetectionTracker()}
+    result.events_available = {}
+    result._closed = False
+    result.async_request_refresh = AsyncMock()
+    return result
+
+
+async def test_poll_failure_isolated_to_one_device(co):
+    co.devices["other"] = SimpleNamespace(refresh=AsyncMock(side_effect=QuboConnectionError("offline")))
+    co.data["other"] = CameraState({("wifiSettings", "signalStrength"): Attribute(-70)})
+    result = await co._async_update_data()
+    assert result["cam"].available is True
+    assert result["other"].available is False
+    assert result["other"].get("wifiSettings", "signalStrength") == -70
+
+
+async def test_discovery_uses_same_model_normalization_as_the_flow(co):
+    dev = QuboDevice(DeviceModelInfo(uuid="cam", model=" HCP01 "), co.client)
+    co.client.get_all_devices = AsyncMock(return_value=[dev])
+    co.entry.data = {"device_ids": ["cam"]}
+    await co.async_discover()
+    assert "cam" in co.devices
+    assert co.devices["cam"].model == " HCP01 "
+
+
+async def test_all_failed_polls_raise_update_failed(co):
+    co.devices["cam"].refresh.side_effect = TimeoutError()
+    with pytest.raises(UpdateFailed):
+        await co._async_update_data()
+
+
+async def test_expired_auth_requests_reauthentication(co):
+    co.devices["cam"].refresh.side_effect = QuboAuthError("expired")
+    with pytest.raises(ConfigEntryAuthFailed):
+        await co._async_update_data()
+
+
+async def test_stream_source_preserves_url_and_tracks_session(co):
+    assert await co.async_stream_source("cam") == "rtsps://example.invalid/stream"
+    assert co._stream_sessions == {"cam": {"session"}}
+    co.devices["cam"].start_stream.assert_awaited_once_with(quality="high")
+
+
+async def test_stream_uses_discovered_paired_app_identity(co):
+    co.stream_user_app_ids = {"cam": "paired-app_cam"}
+    await co.async_stream_source("cam")
+    co.devices["cam"].start_stream.assert_awaited_once_with(quality="high", user_app_id="paired-app_cam")
+
+
+async def test_bad_stream_response_is_rejected(co):
+    co.devices["cam"].start_stream.return_value = "file:///private/file"
+    with pytest.raises(HomeAssistantError, match="usable stream"):
+        await co.async_stream_source("cam")
+
+
+async def test_write_uses_reported_confirmation_not_optimistic_state(co, monkeypatch):
+    write = AsyncMock()
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_write_attribute", write)
+    await co.async_write("cam", "cameraFunction", "state", "disable")
+    write.assert_awaited_once_with(co.client, co.devices["cam"], "cameraFunction", "state", "disable")
+    assert co.data["cam"].get("cameraFunction", "state") == "enable"
+    co.async_request_refresh.assert_awaited_once()
+
+
+async def test_auth_failure_during_write_starts_reauth_without_retry(co, monkeypatch):
+    write = AsyncMock(side_effect=QuboAuthError("expired"))
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_write_attribute", write)
+    with pytest.raises(HomeAssistantError, match="sign-in"):
+        await co.async_write("cam", "cameraFunction", "state", "disable")
+    co.entry.async_start_reauth.assert_called_once_with(co.hass)
+    assert write.await_count == 1
+
+
+async def test_shutdown_cancels_coordinator_and_releases_leases_once(co, monkeypatch):
+    base_shutdown = AsyncMock()
+    monkeypatch.setattr("homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown", base_shutdown)
+    co._stream_sessions = {"cam": {"one", "two"}}
+    await co.async_shutdown()
+    await co.async_shutdown()
+    assert base_shutdown.await_count == 2
+    assert co.devices["cam"].stop_stream.await_count == 2
+    co.client.close.assert_awaited_once()

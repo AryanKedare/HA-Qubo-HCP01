@@ -1,0 +1,60 @@
+# Qubo HCP01 for Home Assistant
+
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. Offline tests verify code and request construction; your camera and account have not been tested.
+
+## Install
+
+In this repository the HCP01 beta lives under `experiments/hcp01`. Use the manual steps below for this component; the top-level installer selects Qubo Doorbell.
+
+1. Copy the `custom_components/qubo_hcp01` folder into your Home Assistant configuration directory. The resulting path should be `/config/custom_components/qubo_hcp01/manifest.json` on Home Assistant OS.
+2. Restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration → Qubo HCP01**.
+4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
+5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
+
+The Python dependency `qubopy==0.3.6` is installed by Home Assistant. No separate MQTT broker is required. This bundle is installed manually; it has not been published to HACS or installed on your server.
+
+Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
+
+## Included behavior
+
+| Feature | Behavior |
+| --- | --- |
+| Cloud video | Authenticated RTSP/RTSPS source; thumbnails generated from the stream. Cached idle streams obtain a fresh URL; failed streams request a replacement with throttling. |
+| Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
+| Recording indicator | Switch when the camera reports `recordingConfig.LEDState`. |
+| Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; requires a discovered camera handle. |
+| Motion/person detections | HA event entity from the authenticated cloud OOI feed. Startup history and duplicate events are suppressed. |
+| Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
+| Motion tracking | Hidden in this APK's HCP01 profile; switch starts disabled and is created only if reported. |
+| Wi-Fi / SD card | Reported signal, SD status and capacity values. Storage keeps its original value because its unit was not established. |
+| Restart | Diagnostic button, disabled by default; requires a discovered camera handle. |
+| Session renewal | Stores issued tokens and its own stable login-device ID; supports reauthentication. Passwords and OTPs are not stored. |
+
+Entities depend on actual reported capabilities. Missing or invalid camera state is unavailable, rather than assumed active. A settings write is followed by a read; the UI continues to show reported device state. Cloud acceptance alone does not prove that the camera applied a setting.
+
+Controls and sensors are discovered during integration setup. If newly reported capabilities are absent, reload the integration. Runtime enum metadata may not be included by your cloud/firmware, in which case those selectors remain absent.
+
+## Use in automations
+
+Use the **Detection** event entity and inspect its `event_type` (`motion` or `person`). The `reported_at` attribute carries the camera event time interpreted by this adapter. These are events, not latched occupancy sensors. No automatic clear timer is invented.
+
+Polling defaults to **60 seconds**, configurable from 30 to 300 seconds in the integration options. Detection latency and possible history gaps depend on the cloud feed; this does not reproduce the app's realtime push delivery. High/low stream quality is configurable.
+
+## Remaining app parity
+
+Two-way talk, recorded-video browsing/downloads, siren/lullabies/text-to-speech, detection zones, detailed AI configuration, preset tours, account mode management, commissioning and Wi-Fi changes, firmware updates, subscriptions, SD formatting and device removal are not implemented. See the [investigation and checklist](INVESTIGATION.md) for evidence and outstanding questions.
+
+The **ONVIF Info** row in the APK does not establish that your HCP01 exposes an ONVIF/RTSP server. Local P2P behavior was not reconstructed. Cloud operation was your selected connection approach.
+
+## Verify on your camera
+
+Start with discovery and live viewing, then test privacy, indicator and directional PTZ while observing the camera. Test motion/person events with a new event after the integration has polled once. Verify the app shows the same settings after each write.
+
+For troubleshooting, download the integration's **diagnostics** from Home Assistant's integration menu. Its diagnostics contain model names and attribute names/availability, with no raw cloud response, account identifiers, tokens, Wi-Fi credentials or stream URLs. Share that output and the exact HA/firmware versions to close the remaining runtime gaps. Avoid sharing raw API responses or unredacted debug logs.
+
+## Source and research
+
+The integration source and offline tests are included. [INVESTIGATION.md](INVESTIGATION.md) distinguishes shipped-artifact observations, library behavior, design choices and unknowns. The `evidence` directory preserves the supporting records. No device, account or cloud endpoint was contacted during APK analysis or offline tests.
+
+The cloud client is [qubopy](https://github.com/selvakk2k/qubopy), MIT licensed. Its alpha status and undocumented cloud interfaces mean vendor changes may require updates. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

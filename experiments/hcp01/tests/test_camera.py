@@ -1,0 +1,87 @@
+"""Exercise the actual HA camera class without opening a network stream."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+import asyncio
+
+from homeassistant.components.camera import CameraEntityFeature
+
+from custom_components.qubo_hcp01.camera import QuboCloudCamera
+from custom_components.qubo_hcp01.state import Attribute, CameraState
+
+
+async def test_camera_is_initialized_and_delegates_stream_open():
+    co = SimpleNamespace(
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
+        async_stream_source=AsyncMock(return_value="rtsps://example.invalid/session"),
+        last_update_success=True,
+    )
+    entity = QuboCloudCamera(co, "cam")
+    assert entity.access_tokens
+    assert entity.use_stream_for_stills is True
+    assert entity.supported_features == CameraEntityFeature.STREAM
+    assert entity.is_on is True
+    assert entity.available is True
+    assert entity.stream_options == {"rtsp_transport": "tcp"}
+    assert await entity.stream_source() == "rtsps://example.invalid/session"
+    co.async_stream_source.assert_awaited_once_with("cam")
+    co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("disable")})
+    assert entity.is_on is False
+    entity.stream = SimpleNamespace(available=False)
+    assert entity.available is False
+    entity.stream = None
+    co.data["cam"] = CameraState()
+    assert entity.available is False
+
+
+async def test_cached_idle_stream_gets_a_new_authenticated_source(monkeypatch):
+    co = SimpleNamespace(
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
+        async_stream_source=AsyncMock(return_value="rtsps://example.invalid/new-session"),
+        last_update_success=True,
+    )
+    entity = QuboCloudCamera(co, "cam")
+    stream = SimpleNamespace(pyav_options={}, set_update_callback=Mock(), outputs=lambda: {}, update_source=Mock())
+    entity.stream = stream
+    monkeypatch.setattr("homeassistant.components.camera.Camera.async_create_stream", AsyncMock(return_value=stream))
+    assert await entity.async_create_stream() is stream
+    stream.update_source.assert_called_once_with("rtsps://example.invalid/new-session")
+    assert stream.pyav_options["tls_verify"] == "1"
+    assert stream.pyav_options["ca_file"]
+    await entity.async_create_stream()
+    assert co.async_stream_source.await_count == 1
+
+
+async def test_failed_stream_source_is_renewed_once_and_removal_stops_it():
+    co = SimpleNamespace(
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
+        async_stream_source=AsyncMock(return_value="rtsps://example.invalid/replacement"),
+        last_update_success=True,
+    )
+    entity = QuboCloudCamera(co, "cam")
+    entity.hass = SimpleNamespace(async_create_task=asyncio.create_task)
+    entity.async_write_ha_state = Mock()
+    stream = SimpleNamespace(available=False, update_source=Mock(), set_update_callback=Mock(), stop=AsyncMock())
+    entity.stream = stream
+    entity._handle_stream_update()
+    task = entity._source_task
+    assert task is not None
+    await task
+    stream.update_source.assert_called_once_with("rtsps://example.invalid/replacement")
+    entity._handle_stream_update()
+    assert entity._source_task is task
+    await entity.async_will_remove_from_hass()
+    stream.stop.assert_awaited_once()
+
+
+async def test_privacy_blocks_cached_stream_reuse():
+    co = SimpleNamespace(
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("disable")})},
+    )
+    entity = QuboCloudCamera(co, "cam")
+    entity.stream = SimpleNamespace()
+    assert await entity.async_create_stream() is None

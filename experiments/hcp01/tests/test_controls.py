@@ -1,0 +1,108 @@
+"""Check real client envelopes and HA-facing command behavior offline."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+import asyncio
+
+import pytest
+from qubopy.devices.camera import QuboCamera
+from qubopy.models import DeviceModelInfo, DeviceShadow, LiveStreamUrl
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.qubo_hcp01.coordinator import QuboCoordinator
+from custom_components.qubo_hcp01.api import async_write_attribute
+from custom_components.qubo_hcp01.state import Attribute, CameraState
+from custom_components.qubo_hcp01.switch import QuboSettingSwitch, SETTINGS
+from custom_components.qubo_hcp01.select import async_setup_entry as setup_selects
+
+
+def camera(client):
+    return QuboCamera(DeviceModelInfo(
+        uuid="cam", name="Test", model="HCP01", unit_uuid="unit", entity_uuid="entity",
+        extra_data={"handleName": "camera-handle"},
+    ), client)
+
+
+async def test_real_client_ptz_envelope_matches_android_resource():
+    client = SimpleNamespace(send_command=AsyncMock(return_value={}))
+    dev = camera(client)
+    await dev.send_service_command("panTiltControl", "moveLeft", handle_name="camera-handle")
+    client.send_command.assert_awaited_once_with(
+        unit_uuid="unit", entity_uuid="entity", device_uuid="cam",
+        command={"devices": {
+            "handleName": "camera-handle", "deviceUUID": "cam",
+            "services": {"panTiltControl": {"commands": {
+                "moveLeft": {"parameters": {}, "instanceId": 0}
+            }}},
+        }},
+    )
+
+
+async def test_privacy_uses_native_flat_attribute_envelope():
+    client = SimpleNamespace(request=AsyncMock(return_value={}), sp_id="sp")
+    dev = camera(client)
+    await async_write_attribute(client, dev, "cameraFunction", "state", "disable")
+    client.request.assert_awaited_once_with(
+        "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/cam/shadow/attribute",
+        json_data={"serviceName": "cameraFunction", "attributeName": "state", "attributeValue": "disable"},
+    )
+
+
+async def test_generic_setting_uses_native_shadow_envelope():
+    client = SimpleNamespace(request=AsyncMock(return_value={}), sp_id="sp")
+    await async_write_attribute(client, camera(client), "recordingConfig", "LEDState", "disable")
+    client.request.assert_awaited_once_with(
+        "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/cam/shadow",
+        json_data={"service": "recordingConfig", "attributes": {"LEDState": "disable"}, "instanceId": 0},
+    )
+
+
+async def test_privacy_switch_inverts_camera_enabled_state():
+    co = SimpleNamespace(
+        devices={"cam": camera(None)},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
+        async_write=AsyncMock(),
+    )
+    entity = QuboSettingSwitch(co, "cam", SETTINGS[0])
+    assert entity.is_on is False
+    await entity.async_turn_on()
+    co.async_write.assert_awaited_once_with("cam", "cameraFunction", "state", "disable")
+    co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("disable")})
+    assert entity.is_on is True
+
+
+async def test_no_selector_is_created_from_a_value_alone():
+    co = SimpleNamespace(
+        data={"cam": CameraState({("videoRotation", "rotation"): Attribute("0")})},
+        devices={"cam": camera(None)},
+    )
+    added = []
+    await setup_selects(None, SimpleNamespace(runtime_data=co), lambda entities: added.extend(entities))
+    assert added == []
+
+
+def coordinator_without_runtime():
+    co = object.__new__(QuboCoordinator)
+    co.devices = {"cam": camera(None)}
+    co.data = {"cam": CameraState({("cameraFunction", "state"): Attribute("disable")})}
+    co._locks = {"cam": asyncio.Lock()}
+    co._stream_sessions = {}
+    co.entry = SimpleNamespace(options={})
+    return co
+
+
+async def test_privacy_stops_stream_before_any_network_call():
+    co = coordinator_without_runtime()
+    co.devices["cam"].start_stream = AsyncMock()
+    assert await co.async_stream_source("cam") is None
+    co.devices["cam"].start_stream.assert_not_awaited()
+
+
+async def test_privacy_blocks_motor_and_unknown_commands():
+    co = coordinator_without_runtime()
+    co.devices["cam"].send_service_command = AsyncMock()
+    with pytest.raises(HomeAssistantError, match="privacy"):
+        await co.async_command("cam", "moveUp")
+    with pytest.raises(HomeAssistantError, match="Unsupported"):
+        await co.async_command("cam", "factoryReset")
+    co.devices["cam"].send_service_command.assert_not_awaited()
