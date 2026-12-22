@@ -36,7 +36,14 @@ def ffmpeg_arguments(binary: str, source: str, *, force_hevc: bool = True) -> li
 
 
 class HevcBridge:
-    """Serve a single cloud consumer to HA on a private loopback URL."""
+    """Fan out one authenticated cloud MPEG-TS stream to concurrent local viewers.
+
+    Home Assistant Stream, go2rtc and snapshots can all access the same loopback
+    URL. One producer owns the Qubo stream lease and FFmpeg process; bounded
+    subscriber queues prevent slow viewers from blocking the shared producer.
+    """
+
+    _QUEUE_SIZE = 8
 
     def __init__(
         self,
@@ -53,7 +60,8 @@ class HevcBridge:
         self._path = f"/{secrets.token_urlsafe(32)}/stream.ts"
         self._server: asyncio.Server | None = None
         self._clients: set[asyncio.Task] = set()
-        self._consumer = asyncio.Lock()
+        self._subscribers: set[asyncio.Queue[bytes | str | None]] = set()
+        self._producer: asyncio.Task | None = None
         self._start_lock = asyncio.Lock()
         self.url: str | None = None
 
@@ -77,6 +85,12 @@ class HevcBridge:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            if self._producer is not None:
+                if not self._producer.done():
+                    self._producer.cancel()
+                await asyncio.gather(self._producer, return_exceptions=True)
+                self._producer = None
+            self._subscribers.clear()
             self.url = None
 
     @staticmethod
@@ -87,6 +101,7 @@ class HevcBridge:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
         self._clients.add(task)
+        subscriber: asyncio.Queue[bytes | str | None] | None = None
         try:
             header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
             request_line = header.split(b"\r\n", 1)[0].decode("ascii")
@@ -94,27 +109,68 @@ class HevcBridge:
             if len(parts) != 3 or parts[0] != "GET" or parts[1] != self._path:
                 await self._reply(writer, "404 Not Found")
                 return
-            if self._consumer.locked():
-                await self._reply(writer, "409 Conflict")
-                return
-            async with self._consumer:
-                await self._pump(writer)
+
+            # Never mint an additional cloud lease for another local viewer.
+            # There are no awaits between joining and checking the producer.
+            subscriber = asyncio.Queue(maxsize=self._QUEUE_SIZE)
+            self._subscribers.add(subscriber)
+            if self._producer is None or self._producer.done():
+                self._producer = asyncio.create_task(self._pump_shared())
+            await self._serve(writer, subscriber)
         except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, UnicodeError, ConnectionError, OSError):
             pass
         finally:
+            if subscriber is not None:
+                self._subscribers.discard(subscriber)
+                if not self._subscribers and self._producer is not None and not self._producer.done():
+                    self._producer.cancel()
             writer.close()
             with suppress(Exception):
                 await asyncio.wait_for(writer.wait_closed(), 5)
             self._clients.discard(task)
 
-    async def _pump(self, writer: asyncio.StreamWriter) -> None:
+    async def _serve(
+        self, writer: asyncio.StreamWriter, subscriber: asyncio.Queue[bytes | str | None]
+    ) -> None:
+        headers_sent = False
+        failure_status = "502 Bad Gateway"
+        while True:
+            chunk = await subscriber.get()
+            if chunk is None:
+                if not headers_sent:
+                    await self._reply(writer, failure_status)
+                return
+            if isinstance(chunk, str):
+                failure_status = chunk
+                continue
+            if not headers_sent:
+                writer.write(
+                    b"HTTP/1.0 200 OK\r\nContent-Type: video/mp2t\r\n"
+                    b"Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+                )
+                headers_sent = True
+            writer.write(chunk)
+            await asyncio.wait_for(writer.drain(), 10)
+
+    def _broadcast(self, item: bytes | str | None) -> None:
+        for subscriber in tuple(self._subscribers):
+            try:
+                subscriber.put_nowait(item)
+            except asyncio.QueueFull:
+                # A stalled reader must not slow down the other camera viewers.
+                # Terminate that subscriber rather than buffer unbounded video.
+                self._subscribers.discard(subscriber)
+                while not subscriber.empty():
+                    subscriber.get_nowait()
+                subscriber.put_nowait(None)
+
+    async def _pump_shared(self) -> None:
         source = None
         process = None
-        headers_sent = False
         try:
             source = await self.get_source()
             if not source:
-                await self._reply(writer, "503 Service Unavailable")
+                self._broadcast("503 Service Unavailable")
                 return
             argv = ffmpeg_arguments(self.binary, str(source))
             process = await asyncio.create_subprocess_exec(
@@ -123,26 +179,17 @@ class HevcBridge:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            while True:
+            while self._subscribers:
                 chunk = await asyncio.wait_for(process.stdout.read(65536), self.stall_timeout)
                 if not chunk:
                     break
-                if not headers_sent:
-                    writer.write(b"HTTP/1.0 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
-                    headers_sent = True
-                writer.write(chunk)
-                await asyncio.wait_for(writer.drain(), 10)
-            if not headers_sent:
-                await self._reply(writer, "502 Bad Gateway")
+                self._broadcast(chunk)
         except asyncio.CancelledError:
             raise
         except Exception as err:
             # FFmpeg/vendor errors can contain signed URLs. Never log argv or
             # exception text, and send no cloud details to the HTTP consumer.
             _LOGGER.debug("HEVC bridge ended: %s", type(err).__name__)
-            if not headers_sent:
-                with suppress(Exception):
-                    await self._reply(writer, "502 Bad Gateway")
         finally:
             if process is not None and process.returncode is None:
                 with suppress(ProcessLookupError):
@@ -157,3 +204,4 @@ class HevcBridge:
             if source is not None:
                 with suppress(Exception):
                     await asyncio.wait_for(self.release_source(source), 5)
+            self._broadcast(None)
