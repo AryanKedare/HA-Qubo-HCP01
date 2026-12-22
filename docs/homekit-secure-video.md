@@ -53,22 +53,20 @@ less. Otherwise use Home Assistant's transcoding option with adequate CPU.
 
 Qubo's cloud relay supports **one upstream stream consumer**, whereas HA HLS,
 HomeKit live viewing and HKSV recording can open **independent FFmpeg/RTSP
-connections**. This integration coordinates its own camera and motion-capture
-operations and tracks session ownership, but it does not yet include a local
-RTSP restreaming server. Consequently:
+connections**. Version 0.5.4 restores the original on-demand camera behavior and
+does **not** implement multi-client session coordination or a local RTSP
+restreaming server. Consequently:
 
 - HomeKit may fail to start while HA HLS is using the relay, and vice versa.
 - HKSV motion recordings may miss their start or fail when the cloud URL
   expires or a competing client connects.
 - HomeKit source requests have no reliable viewer-disconnect callback in the
-  HA camera API. The integration keeps a conservative reservation for motion
-  capture coordination, but **repeat HomeKit requests now replace the previous
-  session owned by this integration instead of being rejected as another client**.
-  This fixes a false conflict error; it does not make Qubo multi-consumer.
-  Replacing a direct session can interrupt an earlier HomeKit viewer.
-- An HA HLS worker that is still active remains a distinct upstream consumer.
-  Close the HA dashboard live view before starting Apple Home until a local
-  multi-client relay is implemented.
+  HA camera API. This restored upstream implementation has no direct HomeKit
+  viewer lease or shared downstream restreamer; overlapping requests may
+  interrupt one another.
+- A running HA HLS worker is an independent upstream consumer from Apple
+  HomeKit's FFmpeg player. Close the HA dashboard live view before starting
+  Apple Home until a local multi-client relay is implemented.
 - A local multi-client RTSP relay (such as a properly configured go2rtc instance)
   is needed before simultaneous HA and HKSV consumers can be promised. That
   relay must receive renewed signed Qubo URLs without publishing credentials,
