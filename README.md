@@ -21,12 +21,14 @@ Other Qubo cameras/doorbells (HCD01, HCP, HCO series) may work for events; repor
 - A Qubo account that signs in with **email + password**. Phone-number/OTP accounts only get a
   1-hour session from Qubo's cloud, which is not usable for 24/7. Workaround: create an email-based
   Qubo account and share the doorbell to it from the Qubo app.
-- Home Assistant 2025.1 or newer.
+- Home Assistant Core 2026.12 or newer for native HomeKit Secure Video (basic HA camera features were developed against 2026.11.3).
 
 ## Installation
 
-### HACS (custom repository)
-1. HACS → ⋮ → **Custom repositories** → add `https://github.com/sathishj3257/ha-qubo-doorbell`, type **Integration**.
+### HACS (when repository access permits)
+This repository is currently private; manual installation is the reliable route. If you later make the repository public, configure HACS accordingly.
+
+1. HACS → ⋮ → **Custom repositories** → add `https://github.com/AryanKedare/Qubo-Camera`, type **Integration**.
 2. Install **Qubo Doorbell**, then restart Home Assistant.
 
 ### Manual
@@ -48,6 +50,10 @@ there revokes access (Home Assistant will then ask you to sign in again).
 | `sensor.<name>_last_event` | The latest raw event (`service / event`) with parameters as attributes — handy for debugging |
 | `sensor.<name>_snapshot_history` | Number of photos kept in the snapshot history; size, limit, folder, oldest/newest as attributes |
 
+## Apple Home and HomeKit Secure Video
+
+See **[Apple HomeKit / HKSV setup and limitations](docs/homekit-secure-video.md)**. An Apple TV 4K home hub, iCloud+, HA 2026.12+, motion sensor, and an accessory-mode HomeKit camera are required. The Qubo cloud source is **single-consumer**: two independent RTSP clients (such as HA and HKSV recording) can conflict. This repository does **not** claim tested simultaneous HA + HKSV recording or uninterrupted iCloud recording. Use an independently verified local restreamer for multiple upstream clients.
+
 ## Live video
 
 Open the device's **Live stream** camera, or add a Picture Glance/Picture Entity
@@ -63,6 +69,7 @@ static preview and tap to open the camera if you prefer viewing only on demand.
 The preview is the **last visitor photo**, not a fresh live frame, and may be
 unavailable until the first snapshot has been saved.
 
+- HomeKit may call the camera source directly; another Qubo cloud consumer can prevent this stream from opening. The existing camera intentionally avoids stealing active sessions.
 - Qubo's cloud relay permits one upstream consumer. Close live viewing in the
   Qubo app before opening Home Assistant. This is not a guaranteed 24/7 feed.
 - Motion photos/clips are skipped while HA is starting or serving live video.
