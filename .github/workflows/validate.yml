@@ -22,6 +22,28 @@ jobs:
       - run: python -m compileall -q custom_components tests
       - run: python -m unittest discover -s tests -v
 
+
+  installer-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate initial install, upgrade backup and config preservation
+        run: |
+          set -eu
+          root="$(mktemp -d)"
+          trap 'rm -rf "$root"' EXIT
+          printf 'default_config:\n' > "$root/configuration.yaml"
+          QUBO_SOURCE_DIR="$GITHUB_WORKSPACE" sh install.sh "$root"
+          test -f "$root/custom_components/qubo_doorbell/camera.py"
+          test -f "$root/custom_components/qubo_doorbell/manifest.json"
+          printf 'old-install\n' > "$root/custom_components/qubo_doorbell/old-marker.txt"
+          QUBO_SOURCE_DIR="$GITHUB_WORKSPACE" sh install.sh "$root"
+          test -f "$root/custom_components/qubo_doorbell/camera.py"
+          test ! -e "$root/custom_components/qubo_doorbell/old-marker.txt"
+          find "$root/qubo_doorbell_backups" -name old-marker.txt | grep -q .
+          grep -q 'default_config:' "$root/configuration.yaml"
+
+
   hassfest:
     runs-on: ubuntu-latest
     steps:
