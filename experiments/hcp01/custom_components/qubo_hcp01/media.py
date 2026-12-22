@@ -46,7 +46,9 @@ class HevcBridge:
     subscriber queues prevent slow viewers from blocking the shared producer.
     """
 
-    _QUEUE_SIZE = 8
+    # A HomeKit FFmpeg transcoder may briefly pause input during startup.
+    # At 64 KiB per chunk this permits up to 4 MiB per local reader.
+    _QUEUE_SIZE = 64
 
     def __init__(
         self,
@@ -170,6 +172,7 @@ class HevcBridge:
             except asyncio.QueueFull:
                 # A stalled reader must not slow down the other camera viewers.
                 # Terminate that subscriber rather than buffer unbounded video.
+                _LOGGER.debug("HEVC bridge disconnected a slow local reader")
                 self._subscribers.discard(subscriber)
                 while not subscriber.empty():
                     subscriber.get_nowait()
