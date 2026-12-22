@@ -169,6 +169,43 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
             await self.camera.stream_source()
         self.device.start_stream.assert_awaited_once()
 
+    async def test_repeated_direct_homekit_requests_do_not_self_block(self):
+        """HomeKit retries source acquisition before we see viewer teardown."""
+        first = await self.camera.stream_source()
+        self.assertTrue(self.camera.has_active_viewer)
+        second = await self.camera.stream_source()
+        self.assertEqual(first, second)
+        self.assertEqual(self.device.start_stream.await_count, 2)
+        self.device.stop_stream.assert_awaited_once_with(
+            app_session_id="owned-session", quality="high"
+        )
+        self.assertTrue(self.camera._source_is_direct)
+
+    async def test_concurrent_direct_homekit_requests_are_serialized(self):
+        first, second = await asyncio.gather(
+            self.camera.stream_source(), self.camera.stream_source()
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(self.device.start_stream.await_count, 2)
+        self.device.stop_stream.assert_awaited_once()
+
+    async def test_ha_view_replaces_old_direct_homekit_source(self):
+        await self.camera.stream_source()
+        self.assertTrue(self.camera._source_is_direct)
+        stream = await self.camera.async_create_stream()
+        self.assertIsNotNone(stream)
+        self.assertEqual(self.device.start_stream.await_count, 2)
+        self.assertFalse(self.camera._source_is_direct)
+
+    async def test_direct_homekit_source_replaces_idle_ha_source(self):
+        stream = await self.camera.async_create_stream()
+        self.camera._stream_requested_at = float("-inf")
+        await self.camera.stream_source()
+        self.assertTrue(self.camera._source_is_direct)
+        await self.camera.async_create_stream()
+        self.assertEqual(self.device.start_stream.await_count, 3)
+        stream.update_source.assert_called_once()
+
     async def test_error_does_not_expose_signed_url(self):
         self.device.start_stream.side_effect = RuntimeError("rtsps://example.invalid/?token=private")
         with self.assertLogs(camera._LOGGER, level="WARNING") as logs:
