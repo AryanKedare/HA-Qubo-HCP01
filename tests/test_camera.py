@@ -42,6 +42,8 @@ class Camera(Entity):
                 return None
             self.stream = types.SimpleNamespace(
                 _thread=None, stop=AsyncMock(), update_source=Mock(),
+                get_diagnostics=Mock(return_value={"worker_error": 0}),
+                available=True,
                 dynamic_stream_settings=types.SimpleNamespace(preload_stream=False),
             )
         return self.stream
@@ -112,7 +114,10 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_device_link_and_tcp_transport(self):
         self.assertEqual(self.camera._attr_unique_id, "test-device_live_stream")
         self.assertEqual(self.camera._attr_device_info["identifiers"], {("qubo_doorbell", "test-device")})
-        self.assertEqual(self.camera.stream_options, {"rtsp_transport": "tcp"})
+        self.assertEqual(self.camera.stream_options, {
+            "rtsp_transport": "tcp",
+            "use_wallclock_as_timestamps": True,
+        })
         self.assertEqual(self.camera._user_app_id, "paired-mobile_test-device")
         self.device.start_stream.assert_not_awaited()
 
@@ -128,6 +133,33 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
         self.camera._stream_requested_at = float("-inf")
         self.assertIs(first, await self.camera.async_create_stream())
         self.device.start_stream.assert_awaited_once()
+
+    async def test_failed_worker_with_live_thread_gets_fresh_url(self):
+        """A Qubo 404/DTS error must not pin HA to its expired RTSPS URL."""
+        stream = await self.camera.async_create_stream()
+        stream._thread = Mock(is_alive=Mock(return_value=True))
+        stream.get_diagnostics.return_value = {"worker_error": 1}
+        self.assertFalse(self.camera.has_active_viewer)
+
+        self.assertIs(stream, await self.camera.async_create_stream())
+        stream.stop.assert_awaited_once()
+        stream.update_source.assert_called_once()
+        self.assertEqual(self.device.start_stream.await_count, 2)
+        self.device.stop_stream.assert_awaited_once_with(
+            app_session_id="owned-session",
+            quality="high",
+            user_app_id="paired-mobile_test-device",
+        )
+        self.assertTrue(self.camera.has_active_viewer)
+
+    async def test_unavailable_worker_refreshes_after_startup_grace(self):
+        stream = await self.camera.async_create_stream()
+        stream._thread = Mock(is_alive=Mock(return_value=True))
+        stream.available = False
+        self.camera._stream_requested_at = float("-inf")
+        self.assertFalse(self.camera.has_active_viewer)
+        self.assertIs(stream, await self.camera.async_create_stream())
+        self.assertEqual(self.device.start_stream.await_count, 2)
 
     async def test_idle_worker_gets_fresh_url(self):
         first = await self.camera.async_create_stream()
