@@ -84,30 +84,35 @@ and **fully restart Home Assistant** so it installs the updated requirement.
 If the warning persists, check the installed qubopy version and share a
 redacted, fresh trace. See [issue #2](https://github.com/AryanKedare/Qubo-Camera/issues/2).
 
-## Troubleshooting: stuck on "Connecting" / no logs (v0.5.3)
+## v0.5.4: restore the verified camera playback path
 
-In v0.5.2 and earlier, Home Assistant waited for the Qubo MQTT listener
-**before** creating any devices. If Qubo's MQTT broker or TCP connection was
-unavailable, the integration could remain stuck on "Connecting" without
-a useful message.
+A user reported that the camera was working with upstream commit
+[`3ba5c919`](https://github.com/Paras-PC/ha-qubo-doorbell/commit/3ba5c91920c48607bddff2e800aceb9f0afbdc64)
+but later builds remained on **Connecting**.
 
-**In v0.5.3**, REST authentication and discovery each have explicit
-timeouts (30 and 45 seconds). Camera, visitor image, and sensor entities
-are set up before MQTT connects. MQTT now runs as a background task with
-a 30-second connection/subscription deadline and a one-minute retry delay.
+Version **0.5.4 restores the original upstream camera, motion capture,
+integration setup, and authentication flow byte-for-byte**. The experimental
+stream reuse, session replacement, and background MQTT startup modifications
+have been backed out. The only intentional runtime dependency difference from
+the known-working commit is `qubopy[mqtt]==0.3.2`, which fixes the blocking
+SSL certificate loading reported on modern Home Assistant.
 
-- If Qubo REST login and discovery work, the integration can load its
-  entities even if MQTT is down. Live video may still work.
-- **Ring and motion notifications depend on MQTT** and will not update until
-  the event listener connects. This also prevents motion-triggered HKSV
-  recording while MQTT is disconnected.
-- If cloud authentication or device discovery fails, Home Assistant will
-  report a bounded setup failure rather than waiting indefinitely.
-- The MQTT worker logs a **warning** after a connection attempt fails; a
-  successful setup is logged at INFO.
+**This is a compatibility rollback, not a confirmed hardware fix.** The
+original implementation was tested with HA 2026.11.3; its HomeKit Secure Video
+recording and simultaneous viewers remain unverified.
 
-For additional progress logs, enable the integration's logger in
-`configuration.yaml` (merge with your existing logger configuration):
+To update, rerun the automatic installer above and restart Home Assistant
+completely. It backs up the old files without modifying your credentials or
+the HomeKit pairing. First test the camera in **Home Assistant only** with
+the Qubo app and Apple Home live player closed.
+
+If the player still displays **Connecting**:
+
+- Identify whether the Qubo **integration** itself is still setting up, or
+  whether **only the camera video player** is connecting. They have different
+  causes.
+- Check **Settings > System > Logs** and enable the integration logger below
+  if necessary. Share a sanitized error, not Qubo credentials or signed URLs.
 
 ```yaml
 logger:
@@ -115,17 +120,9 @@ logger:
     custom_components.qubo_doorbell: debug
 ```
 
-Restart Home Assistant completely after replacing
-`/config/custom_components/qubo_doorbell`. Inspect
-**Settings → System → Logs**. Do **not** paste your credentials or
-signed RTSPS URLs when reporting errors.
-
-If the Qubo integration shows as **loaded** but the **camera card** itself
-stays on "Connecting", that is a different streaming issue: open the
-camera by itself, close other Qubo players, and report a redacted
-`custom_components.qubo_doorbell.camera` warning if one appears.
-
-See [issue #3](https://github.com/AryanKedare/Qubo-Camera/issues/3).
+The previous v0.5.3 background MQTT startup change was reverted because it
+did not resolve the reported problem. See
+[issue #3](https://github.com/AryanKedare/Qubo-Camera/issues/3).
 
 ## Apple Home and HomeKit Secure Video
 
