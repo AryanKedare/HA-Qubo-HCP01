@@ -193,17 +193,25 @@ class HevcBridge:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
+            received_data = False
             while self._subscribers:
                 chunk = await asyncio.wait_for(process.stdout.read(65536), self.stall_timeout)
                 if not chunk:
+                    _LOGGER.warning(
+                        "HCP01 HEVC media producer closed (%s)",
+                        "after video data" if received_data else "before video data",
+                    )
                     break
+                received_data = True
                 self._broadcast(chunk)
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            _LOGGER.warning("HCP01 HEVC media producer timed out")
         except Exception as err:
             # FFmpeg/vendor errors can contain signed URLs. Never log argv or
             # exception text, and send no cloud details to the HTTP consumer.
-            _LOGGER.debug("HEVC bridge ended: %s", type(err).__name__)
+            _LOGGER.warning("HCP01 HEVC media producer failed (%s)", type(err).__name__)
         finally:
             if process is not None and process.returncode is None:
                 with suppress(ProcessLookupError):
