@@ -12,7 +12,7 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/AryanKedare/Qubo-Camera/issues",
   "requirements": [
-    "qubopy[mqtt]==0.3.2"
+    "qubopy[mqtt]==0.3.6"
   ],
-  "version": "0.5.4"
+  "version": "0.5.5"
 }

@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       # Exercise the actual pinned upstream library, not just HA boundary doubles.
-      - run: python -m pip install "qubopy[mqtt]==0.3.2"
+      - run: python -m pip install "qubopy[mqtt]==0.3.6"
       - run: python -m compileall -q custom_components tests
       - run: python -m unittest discover -s tests -v
 

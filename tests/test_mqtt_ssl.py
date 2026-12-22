@@ -66,7 +66,7 @@ class MqttSslTests(unittest.IsolatedAsyncioTestCase):
     async def test_ssl_trust_store_loaded_off_event_loop(self):
         """Neither load_default_certs nor set_default_verify_paths may run on HA's loop."""
         manifest = json.loads(MANIFEST.read_text())
-        self.assertIn("qubopy[mqtt]==0.3.2", manifest["requirements"])
+        self.assertIn("qubopy[mqtt]==0.3.6", manifest["requirements"])
 
         event_loop_thread = threading.current_thread()
         created_on = []

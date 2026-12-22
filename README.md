@@ -14,13 +14,13 @@ It also exposes an on-demand **live camera** on the same device.
 |---|---|---|
 | Qubo Video Doorbell Pro | HCD04C | ✅ ring, snapshot, motion photo & clip, events; live camera prototype verified on HA 2026.11.3 |
 
-Other Qubo cameras/doorbells (HCD01, HCP, HCO series) may work for events; reports welcome.
+Other Qubo cameras/doorbells (HCD01, HCP, HCO series) may work; live video on HCP01 still needs a Home Assistant hardware test.
 
 ## Requirements
 
-- A Qubo account that signs in with **email + password**. Phone-number/OTP accounts only get a
-  1-hour session from Qubo's cloud, which is not usable for 24/7. Workaround: create an email-based
-  Qubo account and share the doorbell to it from the Qubo app.
+- A Qubo account that signs in with **email + password**. The Home Assistant config flow
+  currently supports email login only. Newer qubopy supports phone/OTP with refresh tokens,
+  but that flow is not yet exposed by this integration.
 - Home Assistant Core 2026.12 or newer for native HomeKit Secure Video (basic HA camera features were developed against 2026.11.3).
 
 ## Installation
@@ -84,45 +84,48 @@ and **fully restart Home Assistant** so it installs the updated requirement.
 If the warning persists, check the installed qubopy version and share a
 redacted, fresh trace. See [issue #2](https://github.com/AryanKedare/Qubo-Camera/issues/2).
 
-## v0.5.4: restore the verified camera playback path
+## v0.5.5: Qubo streaming identity and non-blocking setup
 
-A user reported that the camera was working with upstream commit
-[`3ba5c919`](https://github.com/Paras-PC/ha-qubo-doorbell/commit/3ba5c91920c48607bddff2e800aceb9f0afbdc64)
-but later builds remained on **Connecting**.
+This release addresses the mismatch between the working `qubopy stream` command and
+Home Assistant's camera: the integration now discovers the paired `MobileApp_` identity
+from the same Qubo unit and supplies a per-camera `user_app_id` for starting and
+stopping cloud streams. If there is no unambiguous paired app, qubopy falls back
+to its own per-camera identity. The paired app record is not added as an HA entity.
 
-Version **0.5.4 restores the original upstream camera, motion capture,
-integration setup, and authentication flow byte-for-byte**. The experimental
-stream reuse, session replacement, and background MQTT startup modifications
-have been backed out. The only intentional runtime dependency difference from
-the known-working commit is `qubopy[mqtt]==0.3.2`, which fixes the blocking
-SSL certificate loading reported on modern Home Assistant.
+- Pin `qubopy[mqtt]==0.3.6` for paired-app stream handling, per-camera mount IDs
+  and upstream media-stall improvements (the HA camera does **not** yet use the
+  CLI's `--pipe` reconnect loop).
+- Set the actual Home Assistant `Camera.stream_options` dictionary to enforce TCP
+  transport. The previous `_stream_options` assignment was ignored by HA.
+- Register camera, motion and other entities **before** starting MQTT in a
+  separate supervised background task. MQTT outages should not block camera
+  setup, but ring/motion events require a working broker.
+- Bound cloud login and discovery, and retry failed initial MQTT connections.
+- Reconcile camera/stream ownership to avoid interrupting a motion capture
+  or reusing an idle expired URL.
 
-**This is a compatibility rollback, not a confirmed hardware fix.** The
-original implementation was tested with HA 2026.11.3; its HomeKit Secure Video
-recording and simultaneous viewers remain unverified.
+**Status:** Automated tests cover the integration's boundary behavior, but the
+updated path has not yet been validated on physical HCP01/HCD04C hardware with
+Home Assistant. Qubo's cloud is still a single-consumer source and its signed
+RTSPS URLs expire. Continuous playback, multi-viewer streaming and HKSV recording
+are not guaranteed.
 
-To update, rerun the automatic installer above and restart Home Assistant
-completely. It backs up the old files without modifying your credentials or
-the HomeKit pairing. First test the camera in **Home Assistant only** with
-the Qubo app and Apple Home live player closed.
+To update, rerun the automatic installer above, restart Home Assistant fully and
+test the **HA camera** with the Qubo app and Apple Home players closed.
 
-If the player still displays **Connecting**:
-
-- Identify whether the Qubo **integration** itself is still setting up, or
-  whether **only the camera video player** is connecting. They have different
-  causes.
-- Check **Settings > System > Logs** and enable the integration logger below
-  if necessary. Share a sanitized error, not Qubo credentials or signed URLs.
+If the *integration entry* stays on Connecting, enable the logger below and check
+whether the failure is cloud login/discovery or MQTT. If only the *camera player*
+stays on Connecting, also check Home Assistant's `homeassistant.components.stream`
+logs; do not share signed RTSPS URLs.
 
 ```yaml
 logger:
   logs:
     custom_components.qubo_doorbell: debug
+    homeassistant.components.stream: debug
 ```
 
-The previous v0.5.3 background MQTT startup change was reverted because it
-did not resolve the reported problem. See
-[issue #3](https://github.com/AryanKedare/Qubo-Camera/issues/3).
+See [issue #3](https://github.com/AryanKedare/Qubo-Camera/issues/3).
 
 ## Apple Home and HomeKit Secure Video
 
