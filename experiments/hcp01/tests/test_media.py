@@ -17,6 +17,7 @@ def test_ffmpeg_arguments_match_pr6_and_keep_tls_verification(force):
     index = argv.index("-i")
     assert argv[argv.index("-tls_verify") + 1] == "1"
     assert argv[-3:] == ["-f", "mpegts", "pipe:1"]
+    assert argv[argv.index("-mpegts_flags") + 1] == "+pat_pmt_at_frames"
     if force:
         assert argv[index - 2:index] == ["-c:v", "hevc"]
         assert argv.index("-copyinkf") > index
@@ -191,3 +192,83 @@ async def test_shutdown_cancels_shared_producer_and_releases_lease(monkeypatch):
     writer2.close()
     await writer1.wait_closed()
     await writer2.wait_closed()
+
+
+async def test_new_viewer_waits_for_cancelled_producer_cleanup(monkeypatch):
+    """Late HomeKit viewers must not inherit the previous producer's EOF."""
+    started = asyncio.Event()
+    release_entered = asyncio.Event()
+    allow_release = asyncio.Event()
+    source = "rtsps://example.invalid/stream"
+
+    async def stalled_read(size):
+        started.set()
+        await asyncio.sleep(100)
+
+    first = SimpleNamespace(
+        stdout=SimpleNamespace(read=stalled_read),
+        returncode=None,
+        terminate=Mock(),
+        wait=AsyncMock(return_value=0),
+    )
+    second = SimpleNamespace(
+        stdout=SimpleNamespace(
+            read=AsyncMock(side_effect=[b"\x47" + bytes(187), b""])
+        ),
+        returncode=0,
+    )
+    execute = AsyncMock(side_effect=[first, second])
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
+
+    release_count = 0
+
+    async def release(_source):
+        nonlocal release_count
+        release_count += 1
+        if release_count == 1:
+            release_entered.set()
+            await allow_release.wait()
+
+    get_source = AsyncMock(return_value=source)
+    bridge = HevcBridge("ffmpeg", get_source, release)
+    url = await bridge.async_start()
+
+    try:
+        reader1, writer1 = await connect(url)
+        await asyncio.wait_for(started.wait(), 2)
+        bridge._producer.cancel()
+        await asyncio.wait_for(release_entered.wait(), 2)
+
+        reader2, writer2 = await connect(url)
+        read_second = asyncio.create_task(reader2.read())
+        await asyncio.sleep(0)
+        # The old producer is still releasing its lease; the new reader
+        # must not join its final EOF notification.
+        assert not read_second.done()
+        allow_release.set()
+        response = await asyncio.wait_for(read_second, 3)
+        assert b"200 OK" in response
+        assert response.endswith(b"\x47" + bytes(187))
+        assert get_source.await_count == 2
+        assert execute.await_count == 2
+        assert release_count == 2
+        writer1.close()
+        writer2.close()
+        await writer1.wait_closed()
+        await writer2.wait_closed()
+        await asyncio.wait_for(reader1.read(), 2)
+    finally:
+        allow_release.set()
+        await bridge.async_close()
+
+
+def test_homekit_reader_has_bounded_burst_capacity():
+    """HomeKit transcoding startup should not immediately overflow the queue."""
+    bridge = HevcBridge("ffmpeg", AsyncMock(), AsyncMock())
+    assert 8 < bridge._QUEUE_SIZE <= 128
+    subscriber = asyncio.Queue(maxsize=bridge._QUEUE_SIZE)
+    bridge._subscribers.add(subscriber)
+    for _ in range(32):
+        bridge._broadcast(b"\x47" + bytes(187))
+    assert subscriber in bridge._subscribers
+    assert subscriber.qsize() == 32
