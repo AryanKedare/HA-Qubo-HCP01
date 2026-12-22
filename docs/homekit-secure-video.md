@@ -61,8 +61,14 @@ RTSP restreaming server. Consequently:
 - HKSV motion recordings may miss their start or fail when the cloud URL
   expires or a competing client connects.
 - HomeKit source requests have no reliable viewer-disconnect callback in the
-  HA camera API. The integration uses a conservative lease; it cannot guarantee
-  immediate upstream release after closing Apple Home.
+  HA camera API. The integration keeps a conservative reservation for motion
+  capture coordination, but **repeat HomeKit requests now replace the previous
+  session owned by this integration instead of being rejected as another client**.
+  This fixes a false conflict error; it does not make Qubo multi-consumer.
+  Replacing a direct session can interrupt an earlier HomeKit viewer.
+- An HA HLS worker that is still active remains a distinct upstream consumer.
+  Close the HA dashboard live view before starting Apple Home until a local
+  multi-client relay is implemented.
 - A local multi-client RTSP relay (such as a properly configured go2rtc instance)
   is needed before simultaneous HA and HKSV consumers can be promised. That
   relay must receive renewed signed Qubo URLs without publishing credentials,
