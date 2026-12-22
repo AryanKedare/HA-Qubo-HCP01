@@ -90,7 +90,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         status = Mock()
         logger = Mock(spec=logging.Logger)
 
-        async def stop_after_warning(*args, **kwargs):
+        def stop_after_warning(*args, **kwargs):
             stop_test.set()
             raise asyncio.CancelledError
         logger.warning.side_effect = stop_after_warning
@@ -109,8 +109,11 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         status.assert_called_with(False)
 
     async def test_cancel_during_connect_propagates(self):
+        async def slow_connect(*args, **kwargs):
+            await asyncio.sleep(10)
+
         listener = Mock(
-            start=AsyncMock(side_effect=lambda **kwargs: asyncio.sleep(10)),
+            start=AsyncMock(side_effect=slow_connect),
             wait_subscribed=AsyncMock(return_value=True),
             stop=AsyncMock(),
         )
