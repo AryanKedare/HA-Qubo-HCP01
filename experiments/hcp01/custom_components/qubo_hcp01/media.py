@@ -1,8 +1,8 @@
 """Loopback MPEG-TS bridge for relays that mislabel HEVC as H.264.
 
 Adapted behavior from qubopy PR #6; no unreleased qubopy API is required.
-One FFmpeg process owns each connection. HA reconnects after EOF or a stall,
-and the next connection obtains a fresh authenticated cloud session.
+Concurrent local readers share one FFmpeg process and a cloud session. The
+bridge serializes producer restarts so HomeKit does not join a dying stream.
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ def ffmpeg_arguments(binary: str, source: str, *, force_hevc: bool = True) -> li
         *(["-c:v", "hevc"] if force_hevc else []),
         "-i", source, "-c", "copy",
         *(["-copyinkf"] if force_hevc else []),
+        # Repeat PAT/PMT at video frames so newly joined consumers can
+        # identify the TS programs without waiting for the next table cycle.
+        "-mpegts_flags", "+pat_pmt_at_frames",
         "-f", "mpegts", "pipe:1",
     ]
 
@@ -63,6 +66,7 @@ class HevcBridge:
         self._subscribers: set[asyncio.Queue[bytes | str | None]] = set()
         self._producer: asyncio.Task | None = None
         self._start_lock = asyncio.Lock()
+        self._producer_lock = asyncio.Lock()
         self.url: str | None = None
 
     async def async_start(self) -> str:
@@ -110,12 +114,19 @@ class HevcBridge:
                 await self._reply(writer, "404 Not Found")
                 return
 
-            # Never mint an additional cloud lease for another local viewer.
-            # There are no awaits between joining and checking the producer.
-            subscriber = asyncio.Queue(maxsize=self._QUEUE_SIZE)
-            self._subscribers.add(subscriber)
-            if self._producer is None or self._producer.done():
-                self._producer = asyncio.create_task(self._pump_shared())
+            # A recently disconnected last viewer may have cancelled the
+            # producer while it is still cleaning up its cloud lease. Wait
+            # for that task to finish *before* subscribing the new viewer,
+            # otherwise its final broadcast(None) closes the new stream.
+            async with self._producer_lock:
+                producer = self._producer
+                if producer is not None and (producer.done() or producer.cancelling()):
+                    await asyncio.gather(producer, return_exceptions=True)
+                    self._producer = None
+                subscriber = asyncio.Queue(maxsize=self._QUEUE_SIZE)
+                self._subscribers.add(subscriber)
+                if self._producer is None:
+                    self._producer = asyncio.create_task(self._pump_shared())
             await self._serve(writer, subscriber)
         except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, UnicodeError, ConnectionError, OSError):
             pass
