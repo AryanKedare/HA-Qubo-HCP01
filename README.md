@@ -50,6 +50,19 @@ there revokes access (Home Assistant will then ask you to sign in again).
 | `sensor.<name>_last_event` | The latest raw event (`service / event`) with parameters as attributes — handy for debugging |
 | `sensor.<name>_snapshot_history` | Number of photos kept in the snapshot history; size, limit, folder, oldest/newest as attributes |
 
+## Home Assistant MQTT SSL warnings
+
+**Fixed in integration 0.5.2.** Older versions pinned `qubopy[mqtt]==0.2.0`,
+which created its default SSL trust context inside the asyncio event loop. Home
+Assistant logged blocking calls to `load_default_certs` and
+`set_default_verify_paths` at `listener.start()`.
+
+This integration now pins `qubopy[mqtt]==0.3.2`, which loads certificates in
+an executor without disabling TLS verification. Replace the integration files
+and **fully restart Home Assistant** so it installs the updated requirement.
+If the warning persists, check the installed qubopy version and share a
+redacted, fresh trace. See [issue #2](https://github.com/AryanKedare/Qubo-Camera/issues/2).
+
 ## Apple Home and HomeKit Secure Video
 
 See **[Apple HomeKit / HKSV setup and limitations](docs/homekit-secure-video.md)**. An Apple TV 4K home hub, iCloud+, HA 2026.12+, motion sensor, and an accessory-mode HomeKit camera are required. The Qubo cloud source is **single-consumer**: two independent RTSP clients (such as HA and HKSV recording) can conflict. This repository does **not** claim tested simultaneous HA + HKSV recording or uninterrupted iCloud recording. Use an independently verified local restreamer for multiple upstream clients.
