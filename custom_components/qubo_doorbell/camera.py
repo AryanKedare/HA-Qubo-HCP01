@@ -108,6 +108,20 @@ class QuboLiveCamera(QuboEntity, Camera):
         self._starting = True
         try:
             async with self._session_gate.lock:
+                # A direct HomeKit request can arrive after an idle HLS session.
+                # Explicitly tear down only the old session this entity owns.
+                old_session = self._session_id
+                self._session_id = None
+                if old_session is not None:
+                    try:
+                        async with asyncio.timeout(STOP_TIMEOUT):
+                            await self._device.stop_stream(
+                                app_session_id=old_session, quality="high"
+                            )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.debug("Previous Qubo session stop failed")
                 async with asyncio.timeout(START_TIMEOUT):
                     url = await self._device.start_stream(quality="high")
                 if not url:
