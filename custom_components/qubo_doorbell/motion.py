@@ -35,7 +35,6 @@ from .const import (
     VIEWER_GRACE,
 )
 from .history import async_save_clip_to_history, async_save_to_history
-from .session import get_session_gate
 
 _LOGGER = logging.getLogger(__name__)
 GRAB_TIMEOUT = 25
@@ -129,7 +128,6 @@ class MotionCapture:
         self._last_viewer = 0.0
         self._last_grab = 0.0
         self._busy = False
-        self._session_gate = get_session_gate(device)
         device._ha_motion_capture = self
 
     @callback
@@ -181,33 +179,24 @@ class MotionCapture:
         jpg, mp4 = (f"{stem}.jpg" if want_photo else None), f"{stem}.mp4"
         clip_ok = False
         try:
-            async with self._session_gate.lock:
-                url = await self.device.start_stream(quality="high")
-                session_id = getattr(url, "app_session_id", None) if url else None
-                if session_id is None:
-                    session_id = getattr(self.device, "active_stream_session", None)
-                try:
-                    if url:
-                        if seconds:
-                            await self.hass.async_add_executor_job(lambda: os.makedirs(tmp_dir, exist_ok=True))
-                            clip_ok = await _record(str(url), seconds, jpg, mp4)
-                            if jpg:
-                                photo = await self.hass.async_add_executor_job(_read_and_remove, jpg)
-                                if photo and photo[:3] != b"\xff\xd8\xff":
-                                    photo = None
-                        else:
-                            photo = await _grab_frame(str(url))
-                finally:
-                    if session_id is not None:
-                        try:
-                            await self.device.stop_stream(
-                                app_session_id=session_id, quality="high"
-                            )
-                        except Exception:  # noqa: BLE001
-                            pass
+            url = await self.device.start_stream(quality="high")
+            if url:
+                if seconds:
+                    await self.hass.async_add_executor_job(lambda: os.makedirs(tmp_dir, exist_ok=True))
+                    clip_ok = await _record(str(url), seconds, jpg, mp4)
+                    if jpg:
+                        photo = await self.hass.async_add_executor_job(_read_and_remove, jpg)
+                        if photo and photo[:3] != b"\xff\xd8\xff":
+                            photo = None
+                else:
+                    photo = await _grab_frame(str(url))
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Qubo motion capture failed: %s", _redact(f"{type(err).__name__}: {err}"))
         finally:
+            try:
+                await self.device.stop_stream()
+            except Exception:  # noqa: BLE001
+                pass  # best effort; Qubo closes the session when the socket drops
             self._busy = False
         _LOGGER.debug("Qubo %s capture finished in %.1fs", kind, time.monotonic() - started)
         if photo:
