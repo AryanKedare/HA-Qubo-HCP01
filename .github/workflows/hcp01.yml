@@ -30,3 +30,25 @@ jobs:
         run: python -m compileall -q experiments/hcp01/custom_components experiments/hcp01/tests
       - name: Run offline HCP01 tests
         run: python -m pytest -c experiments/hcp01/pytest.ini experiments/hcp01/tests -q
+
+  standalone-tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14.2']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: experiments/hcp01/standalone/requirements.txt
+      - name: Install only local tester dependencies
+        run: python -m pip install -r experiments/hcp01/standalone/requirements.txt
+      - name: Verify Home Assistant is absent
+        run: python -c "import importlib.util; assert importlib.util.find_spec('homeassistant') is None"
+      - name: Check standalone dependencies offline
+        run: python experiments/hcp01/standalone/probe.py doctor
+      - name: Run local protocol, media and loopback tests
+        run: python -m unittest discover -s experiments/hcp01/standalone/tests -v

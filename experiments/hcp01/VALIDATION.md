@@ -1,5 +1,20 @@
 # Offline validation
 
+## Standalone local tester
+
+The [local tester](standalone/README.md) passed **10 separate tests** in a fresh Python **3.14.0** environment with **Home Assistant absent**. These include actual PyAV decoding of a generated MPEG-4 fixture, JPEG conversion, loopback HTTP preview, private token-file permissions, sanitized reports, privacy/PTZ envelopes and stream cleanup on failure. A subprocess also blocks all HA imports while running `doctor`.
+
+Reproduce without installing HA:
+
+```sh
+python -m pip install -r standalone/requirements.txt
+python -m unittest discover -s standalone/tests -v
+```
+
+No Qubo account/camera was contacted by these tests. The browser preview is video-only.
+
+## Home Assistant integration suite
+
 Final suite: **82 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.

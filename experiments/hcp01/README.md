@@ -2,6 +2,8 @@
 
 An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. Offline tests verify code and request construction; your camera and account have not been tested.
 
+**Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
+
 ## Install
 
 In this repository the HCP01 beta lives under `experiments/hcp01`. Use the manual steps below for this component; the top-level installer selects Qubo Doorbell.
