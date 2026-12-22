@@ -150,3 +150,13 @@ Detection delivery uses polling, not realtime push. No persistent motion/occupan
 See [VALIDATION.md](VALIDATION.md) for exact dependency versions and test results. Offline tests exercise actual HA entity/config-flow APIs with fake network responses. They do not establish device interoperability, streaming success, cloud authorization, firmware support or full application parity.
 
 The next useful evidence is the integration's sanitized HA diagnostics, exact HA/firmware versions, and observed outcomes for live viewing, privacy, indicator, PTZ and a fresh motion/person event. No credentials or raw captures are needed to begin that validation.
+
+## Upstream HEVC correction (0.2.0)
+
+Reviewed [qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6), head `e5907ff7d0ac985a9422639b866fc7f486c3e28e`. It was open at review time and changes the upstream CLI, not its released Python camera API. The author reports HCP01 3MP HEVC mislabeled as H.264 in relay SDP, causing video loss during stream copy.
+
+The integration adds an opt-in Force HEVC option. Its loopback bridge invokes HA's configured FFmpeg binary with `-c:v hevc` before `-i` and `-copyinkf` after the stream-copy options. It preserves source video/audio, permits one consumer, obtains a fresh cloud session per connection, bounds stalls and releases the exact owned session on exit. The released `qubopy==0.3.6` pin remains valid because this implementation does not call the unreleased CLI flag.
+
+The standalone preview also accepts `--force-hevc` and an optional `--ffmpeg` binary path. The default preview uses its existing PyAV path. The user reported the standalone tester working, without an itemized feature checklist. The HEVC path has offline protocol/transport coverage, but its hardware result is not claimed here.
+
+`install-hcp01.sh` downloads this branch (or a selected `QUBO_REF`), validates the component, stages the code on the destination filesystem, backs up an existing component and restores it if activation fails. Disposable configuration tests cover installation, upgrades, bad sources/domains, rollback, symlinks and archive layout.

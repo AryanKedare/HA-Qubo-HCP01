@@ -86,10 +86,11 @@
     "step": {
       "init": {
         "title": "Camera settings",
-        "description": "Choose the update interval and live video quality.",
+        "description": "Choose polling, video quality and the optional HEVC workaround. Enable Force HEVC only for cameras whose H.265 video is mislabeled H.264 by the cloud relay (audio-only or blank picture).",
         "data": {
-          "poll_interval": "Update interval in seconds (30–300)",
-          "quality": "Live video quality"
+          "poll_interval": "Update interval in seconds (30\u2013300)",
+          "quality": "Live video quality",
+          "force_hevc": "Force H.265/HEVC (mislabeled HCP01 streams)"
         }
       }
     }

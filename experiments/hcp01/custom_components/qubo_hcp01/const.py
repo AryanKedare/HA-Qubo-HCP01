@@ -17,6 +17,7 @@ CONF_LOGIN_DEVICE_ID: Final = "login_device_id"
 CONF_DEVICE_IDS: Final = "device_ids"
 CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_QUALITY: Final = "quality"
+CONF_FORCE_HEVC: Final = "force_hevc"
 
 DEFAULT_POLL_INTERVAL: Final = 60
 MIN_POLL_INTERVAL: Final = 30

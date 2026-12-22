@@ -15,6 +15,7 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ssl
 import stat
@@ -42,7 +43,7 @@ def protocol():
     global _protocol
     if _protocol is None:
         modules = {}
-        for name in ("api", "state", "stream_identity"):
+        for name in ("api", "state", "stream_identity", "media"):
             path = ROOT / "custom_components" / "qubo_hcp01" / f"{name}.py"
             if not path.is_file():
                 raise ProbeError("Keep standalone/ beside custom_components/. Download the complete local-test bundle.")
@@ -385,7 +386,7 @@ class Preview:
             self.decoder_thread.join(timeout=15)
 
 
-async def preview(device, identity, seconds, quality, open_browser=True):
+async def preview(device, identity, seconds, quality, open_browser=True, *, force_hevc=False, ffmpeg_bin="ffmpeg"):
     if importlib.util.find_spec("av") is None or importlib.util.find_spec("PIL") is None:
         raise ProbeError("Install standalone/requirements.txt to enable the browser preview")
     state = protocol().state.parse_shadow(await device.refresh())
@@ -394,12 +395,25 @@ async def preview(device, identity, seconds, quality, open_browser=True):
     kwargs = {"quality": quality}
     if identity:
         kwargs["user_app_id"] = identity
-    source = await device.start_stream(**kwargs)
+    source = None
     viewer = None
+    bridge = None
     try:
         from urllib.parse import urlsplit
+        if force_hevc:
+            binary = shutil.which(ffmpeg_bin)
+            if binary is None:
+                raise ProbeError("Force HEVC requires an FFmpeg executable. Install FFmpeg or pass --ffmpeg /path/to/ffmpeg.")
+            async def get_source():
+                return await device.start_stream(**kwargs)
+            async def release_source(cloud_source):
+                await device.stop_stream(app_session_id=getattr(cloud_source, "app_session_id", None), quality=quality, user_app_id=identity)
+            bridge = protocol().media.HevcBridge(binary, get_source, release_source)
+            source = await bridge.async_start()
+        else:
+            source = await device.start_stream(**kwargs)
         parsed = urlsplit(str(source))
-        if parsed.scheme not in ("rtsp", "rtsps") or not parsed.hostname:
+        if (bridge is None and parsed.scheme not in ("rtsp", "rtsps")) or not parsed.hostname:
             raise ProbeError("Qubo did not return a usable stream URL")
         viewer = Preview(str(source))
         viewer.start()
@@ -415,7 +429,10 @@ async def preview(device, identity, seconds, quality, open_browser=True):
     finally:
         if viewer:
             await asyncio.to_thread(viewer.close)
-        await device.stop_stream(app_session_id=getattr(source, "app_session_id", None), quality=quality, user_app_id=identity)
+        if bridge:
+            await bridge.async_close()
+        elif source is not None:
+            await device.stop_stream(app_session_id=getattr(source, "app_session_id", None), quality=quality, user_app_id=identity)
 
 
 def doctor():
@@ -426,7 +443,7 @@ def doctor():
             packages[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             packages[name] = None
-    print(json.dumps({"python": sys.version.split()[0], "packages": packages, "home_assistant_required": False, "network_contacted": False}, indent=2))
+    print(json.dumps({"python": sys.version.split()[0], "packages": packages, "ffmpeg_available": shutil.which("ffmpeg") is not None, "home_assistant_required": False, "network_contacted": False}, indent=2))
 
 
 async def run(args):
@@ -456,7 +473,7 @@ async def run(args):
         elif args.command == "events":
             await watch_events(client, device, args.seconds)
         elif args.command == "preview":
-            await preview(device, identity, args.seconds, args.quality, not args.no_browser)
+            await preview(device, identity, args.seconds, args.quality, not args.no_browser, force_hevc=args.force_hevc, ffmpeg_bin=args.ffmpeg)
         else:
             await read_state(device, identity)
             while True:
@@ -468,7 +485,7 @@ async def run(args):
                     if choice == "1":
                         await read_state(device, identity)
                     elif choice == "2":
-                        await preview(device, identity, 60, "high")
+                        await preview(device, identity, 60, "high", force_hevc=getattr(args, "force_hevc", False), ffmpeg_bin=getattr(args, "ffmpeg", "ffmpeg"))
                     elif choice == "3":
                         await watch_events(client, device, 60)
                     elif choice in ("4", "5"):
@@ -491,7 +508,10 @@ def parser():
     result.add_argument("--session", type=Path, default=DEFAULT_SESSION, help="Private token file; default: standalone/.state/session.json")
     result.add_argument("--camera", help="Camera index, exact name or UUID")
     commands = result.add_subparsers(dest="command")
-    for name in ("run", "login", "logout", "doctor", "devices"):
+    run_parser = commands.add_parser("run")
+    run_parser.add_argument("--force-hevc", action="store_true", help="Work around H.265 mislabeled H.264; requires FFmpeg")
+    run_parser.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable path for --force-hevc")
+    for name in ("login", "logout", "doctor", "devices"):
         commands.add_parser(name)
     status_parser = commands.add_parser("status")
     status_parser.add_argument("--report", type=Path, help="Write the sanitized state summary")
@@ -502,6 +522,8 @@ def parser():
     preview_parser.add_argument("--seconds", type=duration, default=60)
     preview_parser.add_argument("--quality", choices=("high", "low"), default="high")
     preview_parser.add_argument("--no-browser", action="store_true")
+    preview_parser.add_argument("--force-hevc", action="store_true", help="Work around H.265 mislabeled H.264; requires FFmpeg")
+    preview_parser.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable path for --force-hevc")
     return result
 
 

@@ -170,12 +170,30 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                     raise HomeAssistantError("Qubo did not return a usable stream URL")
                 if session_id := getattr(url, "app_session_id", None):
                     self._stream_sessions.setdefault(device_id, set()).add(session_id)
-                return str(url)
+                return url
             except QuboAuthError as err:
                 self.entry.async_start_reauth(self.hass)
                 raise HomeAssistantError("Qubo sign-in is required") from err
             except (QuboError, TimeoutError) as err:
                 raise HomeAssistantError("The Qubo live stream could not be opened") from err
+            finally:
+                async_persist_tokens(self.hass, self.entry, self.client.auth)
+
+    async def async_release_stream(self, device_id: str, source: str) -> None:
+        """Release the exact cloud lease owned by a finished bridge connection."""
+        session_id = getattr(source, "app_session_id", None)
+        if not session_id:
+            return
+        async with self._locks[device_id]:
+            try:
+                async with asyncio.timeout(5):
+                    stopped = await self.devices[device_id].stop_stream(
+                        app_session_id=session_id,
+                        quality=self.entry.options.get(CONF_QUALITY, "high"),
+                        user_app_id=self.stream_user_app_ids.get(device_id),
+                    )
+                if stopped:
+                    self._stream_sessions.get(device_id, set()).discard(session_id)
             finally:
                 async_persist_tokens(self.hass, self.entry, self.client.auth)
 

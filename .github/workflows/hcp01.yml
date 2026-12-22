@@ -3,10 +3,12 @@ name: HCP01 beta
 on:
   push:
     paths:
+      - 'install-hcp01.sh'
       - 'experiments/hcp01/**'
       - '.github/workflows/hcp01.yml'
   pull_request:
     paths:
+      - 'install-hcp01.sh'
       - 'experiments/hcp01/**'
       - '.github/workflows/hcp01.yml'
   workflow_dispatch:

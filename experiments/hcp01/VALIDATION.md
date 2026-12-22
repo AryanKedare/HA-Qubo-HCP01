@@ -2,7 +2,7 @@
 
 ## Standalone local tester
 
-The [local tester](standalone/README.md) passed **10 separate tests** in a fresh Python **3.14.0** environment with **Home Assistant absent**. These include actual PyAV decoding of a generated MPEG-4 fixture, JPEG conversion, loopback HTTP preview, private token-file permissions, sanitized reports, privacy/PTZ envelopes and stream cleanup on failure. A subprocess also blocks all HA imports while running `doctor`.
+The [local tester](standalone/README.md) passed **12 separate tests** in a fresh Python **3.14.0** environment with **Home Assistant absent**. These include actual PyAV decoding of a generated MPEG-4 fixture, JPEG conversion, loopback HTTP preview, private token-file permissions, sanitized reports, privacy/PTZ envelopes and stream cleanup on failure. A subprocess also blocks all HA imports while running `doctor`.
 
 Reproduce without installing HA:
 
@@ -11,11 +11,11 @@ python -m pip install -r standalone/requirements.txt
 python -m unittest discover -s standalone/tests -v
 ```
 
-No Qubo account/camera was contacted by these tests. The browser preview is video-only.
+No Qubo account/camera was contacted by these tests. The browser preview is video-only. The Force HEVC wiring and command ordering are tested with mock subprocesses; the mislabeled HCP01 stream itself has not been retested on hardware.
 
 ## Home Assistant integration suite
 
-Final suite: **82 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
+Final suite: **100 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.
 
@@ -31,6 +31,8 @@ The test environment also used the release's Stream requirements: PyAV 19.0.2, N
 - HA Camera initialization, stream-generated stills, cached-idle source refresh, failure renewal throttling and removal cleanup.
 - Paired stream identity selection is restricted to one unambiguous discovered app identity in the camera's own unit.
 - Real coordinator construction/shutdown; mocked cloud session teardown and HA shared-session ownership.
+- PR #6 codec-option ordering, loopback MPEG-TS delivery, rejected extra consumers, stalled-process termination and exact cloud-lease release.
+- Installer initial install, upgrade backup, malformed source/domain rejection, failed-activation rollback, symlink rejection and Git archive layout.
 
 ## Not checked
 

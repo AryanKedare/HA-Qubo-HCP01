@@ -3,11 +3,11 @@
   "name": "Qubo HCP01",
   "codeowners": ["@AryanKedare"],
   "config_flow": true,
-  "dependencies": ["stream"],
+  "dependencies": ["ffmpeg", "stream"],
   "documentation": "https://github.com/AryanKedare/Qubo-Camera/tree/codex/hcp01-apk-reconstruction/experiments/hcp01",
   "issue_tracker": "https://github.com/AryanKedare/Qubo-Camera/issues",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "requirements": ["qubopy==0.3.6"],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

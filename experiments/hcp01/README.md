@@ -1,12 +1,25 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. Offline tests verify code and request construction; your camera and account have not been tested.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The standalone tool has a user-reported successful run; the HA integration and the HEVC workaround still need per-feature hardware verification.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
 ## Install
 
-In this repository the HCP01 beta lives under `experiments/hcp01`. Use the manual steps below for this component; the top-level installer selects Qubo Doorbell.
+The HCP01 source is under `experiments/hcp01`; the terminal installer below installs this component.
+
+In Home Assistant's **Terminal & SSH** add-on, download and run the HCP01 installer:
+
+```sh
+curl -fsSLo /config/install-qubo-hcp01.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/codex/hcp01-apk-reconstruction/install-hcp01.sh
+sh /config/install-qubo-hcp01.sh
+```
+
+The installer stages the integration and backs up an existing folder under `/config/qubo_hcp01_backups/`. Restart Home Assistant after installation, then add **Qubo HCP01** in **Settings → Devices & services**. Re-run the same commands to update.
+
+For Container/Core with a different config mount, pass its absolute path: `sh install-qubo-hcp01.sh /path/to/ha/config`. To install from a reviewed local checkout, set `QUBO_SOURCE_DIR=/path/to/Qubo-Camera`. `QUBO_REF` can select an explicit Git ref; it defaults to this feature branch.
+
+For manual installation:
 
 1. Copy the `custom_components/qubo_hcp01` folder into your Home Assistant configuration directory. The resulting path should be `/config/custom_components/qubo_hcp01/manifest.json` on Home Assistant OS.
 2. Restart Home Assistant.
@@ -14,15 +27,24 @@ In this repository the HCP01 beta lives under `experiments/hcp01`. Use the manua
 4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
 5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
 
-The Python dependency `qubopy==0.3.6` is installed by Home Assistant. No separate MQTT broker is required. This bundle is installed manually; it has not been published to HACS or installed on your server.
+The Python dependency `qubopy==0.3.6` and the FFmpeg/Stream integration dependencies are managed by Home Assistant. No separate MQTT broker is required. The HCP01 component uses this installer or manual installation rather than the repository's Doorbell installer.
 
 Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
+
+## H.265 / HEVC video
+
+[qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6) reports HCP01 Cam360 3MP video being labeled H.264 by the cloud relay even though its payload is H.265. This can produce audio with a blank picture. The PR was open when reviewed, and changes only the upstream CLI.
+
+In **Settings → Devices & services → Qubo HCP01 → Configure**, enable **Force H.265/HEVC** for an affected camera. The default stays off. The integration applies the PR's input `-c:v hevc` and output `-copyinkf` options through HA's configured FFmpeg binary and feeds a correctly labeled MPEG-TS stream to HA. It obtains a fresh cloud session on reconnection and releases the previous lease.
+
+This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
 ## Included behavior
 
 | Feature | Behavior |
 | --- | --- |
 | Cloud video | Authenticated RTSP/RTSPS source; thumbnails generated from the stream. Cached idle streams obtain a fresh URL; failed streams request a replacement with throttling. |
+| Force HEVC | Optional workaround for H.265 mislabeled H.264. FFmpeg remuxes video and audio over a private loopback connection. |
 | Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
 | Recording indicator | Switch when the camera reports `recordingConfig.LEDState`. |
 | Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; requires a discovered camera handle. |

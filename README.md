@@ -2,7 +2,7 @@
 
 ## HCP01 Cam 360 APK reconstruction beta
 
-The HCP01 component and its phone/email setup, controls, tests and static protocol findings are available in [experiments/hcp01](experiments/hcp01/README.md). It is API-tested against Home Assistant 2026.12.3 and still needs an HCP01 account/device test. Use that component's manual installation steps.
+The HCP01 component and its phone/email setup, controls, tests and static protocol findings are available in [experiments/hcp01](experiments/hcp01/README.md). It is API-tested against Home Assistant 2026.12.3 and still needs an HCP01 account/device test. Use the [HCP01 installer](install-hcp01.sh) or that component's manual installation steps.
 
 A custom Home Assistant integration for **Qubo video doorbells** (Hero Electronix), built on the
 [qubopy](https://github.com/selvakk2k/qubopy) library. It gives you a real-time **doorbell ring**

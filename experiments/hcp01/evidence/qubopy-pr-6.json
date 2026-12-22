@@ -1,0 +1,16 @@
+{
+  "source": "https://github.com/selvakk2k/qubopy/pull/6",
+  "head_sha": "e5907ff7d0ac985a9422639b866fc7f486c3e28e",
+  "state_at_review": "open",
+  "upstream_scope": "CLI stream --pipe only",
+  "reported_issue": "HEVC payload advertised as H.264 by the cloud relay",
+  "input_override": [
+    "-c:v",
+    "hevc"
+  ],
+  "output_copy_option": "-copyinkf",
+  "integration_option": "force_hevc",
+  "default": false,
+  "released_dependency": "qubopy==0.3.6",
+  "hardware_scope": "Upstream author reported HCP01 3MP success; not independently reproduced for this bridge."
+}

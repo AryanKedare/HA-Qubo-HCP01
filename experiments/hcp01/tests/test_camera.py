@@ -85,3 +85,25 @@ async def test_privacy_blocks_cached_stream_reuse():
     entity = QuboCloudCamera(co, "cam")
     entity.stream = SimpleNamespace()
     assert await entity.async_create_stream() is None
+
+
+async def test_force_hevc_uses_bridge_without_preminting_cloud_source(monkeypatch):
+    co = SimpleNamespace(
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
+        entry=SimpleNamespace(options={"force_hevc": True}),
+        async_stream_source=AsyncMock(return_value="rtsps://example.invalid/session"),
+        async_release_stream=AsyncMock(), last_update_success=True,
+    )
+    bridge = SimpleNamespace(async_start=AsyncMock(return_value="http://127.0.0.1:1234/private/stream.ts"), async_close=AsyncMock())
+    factory = Mock(return_value=bridge)
+    monkeypatch.setattr("custom_components.qubo_hcp01.camera.HevcBridge", factory)
+    entity = QuboCloudCamera(co, "cam")
+    entity._ffmpeg_binary = lambda: "ffmpeg"
+    assert await entity.stream_source() == "http://127.0.0.1:1234/private/stream.ts"
+    co.async_stream_source.assert_not_awaited()
+    assert await factory.call_args.args[1]() == "rtsps://example.invalid/session"
+    await factory.call_args.args[2]("owned-source")
+    co.async_release_stream.assert_awaited_once_with("cam", "owned-source")
+    await entity.async_will_remove_from_hass()
+    bridge.async_close.assert_awaited_once()

@@ -3,12 +3,14 @@
 from homeassistant.core import HomeAssistant
 
 from . import QuboConfigEntry
+from .const import CONF_FORCE_HEVC
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboConfigEntry) -> dict:
     coordinator = entry.runtime_data
     return {
-        "integration_version": "0.1.0",
+        "integration_version": "0.2.0",
+        "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "cloud_read_success": coordinator.last_update_success,
         "cameras": [
             {

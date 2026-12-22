@@ -13,6 +13,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import QuboConfigEntry
 from .entity import QuboEntity
+from .const import CONF_FORCE_HEVC
+from .media import HevcBridge
 from .state import as_bool
 
 
@@ -32,6 +34,12 @@ class QuboCloudCamera(QuboEntity, Camera):
         self._source_lock = asyncio.Lock()
         self._last_source_refresh = float("-inf")
         self._source_task: asyncio.Task | None = None
+        self._hevc_bridge: HevcBridge | None = None
+
+    @property
+    def force_hevc(self) -> bool:
+        entry = getattr(self.coordinator, "entry", None)
+        return bool(entry and entry.options.get(CONF_FORCE_HEVC, False))
 
     @property
     def use_stream_for_stills(self) -> bool:
@@ -50,10 +58,24 @@ class QuboCloudCamera(QuboEntity, Camera):
         )
 
     async def stream_source(self) -> str | None:
-        source = await self.coordinator.async_stream_source(self.device_id)
+        if self.force_hevc:
+            if self._hevc_bridge is None:
+                self._hevc_bridge = HevcBridge(
+                    self._ffmpeg_binary(),
+                    lambda: self.coordinator.async_stream_source(self.device_id),
+                    lambda source: self.coordinator.async_release_stream(self.device_id, source),
+                )
+            source = await self._hevc_bridge.async_start()
+        else:
+            source = await self.coordinator.async_stream_source(self.device_id)
         if source:
             self._last_source_refresh = monotonic()
         return source
+
+    def _ffmpeg_binary(self) -> str:
+        from homeassistant.components.ffmpeg import get_ffmpeg_manager
+
+        return get_ffmpeg_manager(self.hass).binary
 
     async def async_create_stream(self):
         if not self.is_on or not self.camera_state.available:
@@ -78,6 +100,7 @@ class QuboCloudCamera(QuboEntity, Camera):
         if (
             self.stream is not None
             and not self.stream.available
+            and not self.force_hevc
             and self.is_on
             and self.camera_state.available
             and monotonic() - self._last_source_refresh >= 30
@@ -104,4 +127,7 @@ class QuboCloudCamera(QuboEntity, Camera):
         if self.stream:
             self.stream.set_update_callback(lambda: None)
             await self.stream.stop()
+        if self._hevc_bridge:
+            await self._hevc_bridge.async_close()
+            self._hevc_bridge = None
         await super().async_will_remove_from_hass()

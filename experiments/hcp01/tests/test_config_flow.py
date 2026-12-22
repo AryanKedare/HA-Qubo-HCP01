@@ -475,14 +475,16 @@ async def test_options_defaults_and_input_bounds() -> None:
     options.context = {"source": "init"}
     result = await options.async_step_init()
     schema = result["data_schema"]
-    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high"}
+    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "force_hevc": False}
     assert schema({CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low"}) == {
-        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low"
+        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "force_hevc": False
     }
+    assert schema({"force_hevc": True})["force_hevc"] is True
     for data in (
         {CONF_POLL_INTERVAL: 29, CONF_QUALITY: "high"},
         {CONF_POLL_INTERVAL: 301, CONF_QUALITY: "high"},
         {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "unknown"},
+        {"force_hevc": "true"},
     ):
         with pytest.raises(vol.Invalid):
             schema(data)

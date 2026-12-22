@@ -30,6 +30,7 @@ from .const import (
     CONF_LOGIN_DEVICE_ID,
     CONF_POLL_INTERVAL,
     CONF_QUALITY,
+    CONF_FORCE_HEVC,
     CONF_REFRESH_TOKEN,
     CONF_USER_UUID,
     DEFAULT_POLL_INTERVAL,
@@ -382,6 +383,10 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
                         CONF_QUALITY,
                         default=self.config_entry.options.get(CONF_QUALITY, DEFAULT_QUALITY),
                     ): vol.In(STREAM_QUALITIES),
+                    vol.Optional(
+                        CONF_FORCE_HEVC,
+                        default=self.config_entry.options.get(CONF_FORCE_HEVC, False),
+                    ): bool,
                 }
             ),
         )

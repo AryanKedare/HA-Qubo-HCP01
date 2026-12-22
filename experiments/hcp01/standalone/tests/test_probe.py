@@ -129,6 +129,24 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 await probe.preview(device, "paired-camera", 1, "low", open_browser=False)
         device.stop_stream.assert_awaited_once_with(app_session_id="fake-session", quality="low", user_app_id="paired-camera")
 
+    async def test_force_hevc_requires_ffmpeg_before_opening_a_cloud_stream(self):
+        device = camera()
+        with patch.object(probe.shutil, "which", return_value=None):
+            with self.assertRaises(probe.ProbeError):
+                await probe.preview(device, None, 1, "high", open_browser=False, force_hevc=True)
+        device.start_stream.assert_not_awaited()
+
+    async def test_force_hevc_preview_uses_shared_bridge_and_closes_it(self):
+        device = camera()
+        bridge = SimpleNamespace(async_start=AsyncMock(return_value="http://127.0.0.1:1234/private/stream.ts"), async_close=AsyncMock())
+        viewer = SimpleNamespace(start=lambda: None, close=lambda: None, url="http://127.0.0.1/preview", error=None, frames_decoded=1, finished=SimpleNamespace(is_set=lambda: True))
+        with patch.object(probe.shutil, "which", return_value="/test/ffmpeg"), patch.object(probe.protocol().media, "HevcBridge", return_value=bridge) as factory, patch.object(probe, "Preview", return_value=viewer), redirect_stdout(io.StringIO()):
+            await probe.preview(device, "paired-camera", 1, "high", open_browser=False, force_hevc=True)
+            device.start_stream.assert_not_awaited()
+            await factory.call_args.args[1]()
+            device.start_stream.assert_awaited_once_with(quality="high", user_app_id="paired-camera")
+        bridge.async_close.assert_awaited_once()
+
 
 class MediaTests(unittest.TestCase):
     def test_real_decode_and_loopback_http_preview(self):

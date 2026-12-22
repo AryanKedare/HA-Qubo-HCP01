@@ -90,9 +90,24 @@ async def test_expired_auth_requests_reauthentication(co):
 
 
 async def test_stream_source_preserves_url_and_tracks_session(co):
-    assert await co.async_stream_source("cam") == "rtsps://example.invalid/stream"
+    source = await co.async_stream_source("cam")
+    assert source == "rtsps://example.invalid/stream"
+    assert source.app_session_id == "session"
     assert co._stream_sessions == {"cam": {"session"}}
     co.devices["cam"].start_stream.assert_awaited_once_with(quality="high")
+
+
+async def test_bridge_releases_only_its_exact_owned_cloud_session(co):
+    source = await co.async_stream_source("cam")
+    co.devices["cam"].stop_stream.return_value = True
+    await co.async_release_stream("cam", source)
+    co.devices["cam"].stop_stream.assert_awaited_once_with(app_session_id="session", quality="high", user_app_id=None)
+    assert co._stream_sessions["cam"] == set()
+
+
+async def test_unknown_lease_does_not_stop_another_stream(co):
+    await co.async_release_stream("cam", "rtsps://example.invalid/no-metadata")
+    co.devices["cam"].stop_stream.assert_not_awaited()
 
 
 async def test_stream_uses_discovered_paired_app_identity(co):
