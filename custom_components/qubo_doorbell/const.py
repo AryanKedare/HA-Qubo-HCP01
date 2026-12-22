@@ -1,6 +1,9 @@
 """Constants for the Qubo Doorbell integration."""
 
 DOMAIN = "qubo_doorbell"
+# Bound cloud REST steps separately so login/device discovery never hang forever.
+CLOUD_LOGIN_TIMEOUT = 30
+CLOUD_DISCOVERY_TIMEOUT = 45
 CONF_DEVICE_ID = "device_id"
 SIGNAL_EVENT = f"{DOMAIN}_event"
 EVENT_QUBO = "qubo_event"
