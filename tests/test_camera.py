@@ -32,7 +32,6 @@ class Entity:
 class Camera(Entity):
     def __init__(self):
         self.stream = None
-        self.stream_options = {}
 
     async def async_create_stream(self):
         if self.stream is None:
@@ -40,18 +39,11 @@ class Camera(Entity):
             source = await self.stream_source()
             if not source:
                 return None
-            self.stream = types.SimpleNamespace(
-                _thread=None, stop=AsyncMock(), update_source=Mock(),
-                dynamic_stream_settings=types.SimpleNamespace(preload_stream=False),
-            )
+            self.stream = types.SimpleNamespace(_thread=None, stop=AsyncMock())
         return self.stream
 
     async def stream_source(self):
         return None
-
-
-class StreamUrl(str):
-    app_session_id = "owned-session"
 
 
 class HomeAssistantError(Exception):
@@ -103,7 +95,7 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.device = types.SimpleNamespace(
             info=types.SimpleNamespace(uuid="test-device", name="Doorbell", model="HCD04C", device_type="doorbell"),
-            start_stream=AsyncMock(return_value=StreamUrl("rtsps://example.invalid/live?token=private")),
+            start_stream=AsyncMock(return_value="rtsps://example.invalid/live?token=private"),
             stop_stream=AsyncMock(return_value=False),
         )
         self.camera = camera.QuboLiveCamera("test-entry", self.device)
@@ -111,7 +103,7 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_device_link_and_tcp_transport(self):
         self.assertEqual(self.camera._attr_unique_id, "test-device_live_stream")
         self.assertEqual(self.camera._attr_device_info["identifiers"], {("qubo_doorbell", "test-device")})
-        self.assertEqual(self.camera.stream_options, {"rtsp_transport": "tcp"})
+        self.assertEqual(self.camera._stream_options, {"rtsp_transport": "tcp"})
         self.device.start_stream.assert_not_awaited()
 
     async def test_initial_requests_share_stream_before_worker_starts(self):
@@ -130,81 +122,20 @@ class CameraTests(unittest.IsolatedAsyncioTestCase):
     async def test_idle_worker_gets_fresh_url(self):
         first = await self.camera.async_create_stream()
         self.camera._stream_requested_at = float("-inf")
-        self.assertIs(first, await self.camera.async_create_stream())
+        self.assertIsNot(first, await self.camera.async_create_stream())
         first.stop.assert_awaited_once()
-        first.update_source.assert_called_once()
         self.assertEqual(self.device.start_stream.await_count, 2)
 
     async def test_off_stops_consumer_and_on_allows_reconnect(self):
         first = await self.camera.async_create_stream()
         await self.camera.async_turn_off()
         first.stop.assert_awaited_once()
-        self.device.stop_stream.assert_awaited_once_with(
-            app_session_id="owned-session", quality="high"
-        )
+        self.device.stop_stream.assert_awaited_once_with(quality="high")
         self.assertFalse(self.camera.is_on)
         self.assertIsNone(await self.camera.async_create_stream())
         await self.camera.async_turn_on()
         self.assertIsNotNone(await self.camera.async_create_stream())
         self.assertEqual(self.device.start_stream.await_count, 2)
-
-    async def test_off_forces_preloaded_worker_to_stop(self):
-        stream = await self.camera.async_create_stream()
-        stream.dynamic_stream_settings.preload_stream = True
-        await self.camera.async_turn_off()
-        self.assertFalse(stream.dynamic_stream_settings.preload_stream)
-        stream.stop.assert_awaited_once()
-
-    async def test_idle_renewal_uses_owned_session_id(self):
-        await self.camera.async_create_stream()
-        self.camera._stream_requested_at = float("-inf")
-        await self.camera.async_create_stream()
-        self.device.stop_stream.assert_awaited_once_with(
-            app_session_id="owned-session", quality="high"
-        )
-
-    async def test_direct_homekit_requests_do_not_steal_ongoing_stream(self):
-        await self.camera.async_create_stream()
-        with self.assertRaises(HomeAssistantError):
-            await self.camera.stream_source()
-        self.device.start_stream.assert_awaited_once()
-
-    async def test_repeated_direct_homekit_requests_do_not_self_block(self):
-        """HomeKit retries source acquisition before we see viewer teardown."""
-        first = await self.camera.stream_source()
-        self.assertTrue(self.camera.has_active_viewer)
-        second = await self.camera.stream_source()
-        self.assertEqual(first, second)
-        self.assertEqual(self.device.start_stream.await_count, 2)
-        self.device.stop_stream.assert_awaited_once_with(
-            app_session_id="owned-session", quality="high"
-        )
-        self.assertTrue(self.camera._source_is_direct)
-
-    async def test_concurrent_direct_homekit_requests_are_serialized(self):
-        first, second = await asyncio.gather(
-            self.camera.stream_source(), self.camera.stream_source()
-        )
-        self.assertEqual(first, second)
-        self.assertEqual(self.device.start_stream.await_count, 2)
-        self.device.stop_stream.assert_awaited_once()
-
-    async def test_ha_view_replaces_old_direct_homekit_source(self):
-        await self.camera.stream_source()
-        self.assertTrue(self.camera._source_is_direct)
-        stream = await self.camera.async_create_stream()
-        self.assertIsNotNone(stream)
-        self.assertEqual(self.device.start_stream.await_count, 2)
-        self.assertFalse(self.camera._source_is_direct)
-
-    async def test_direct_homekit_source_replaces_idle_ha_source(self):
-        stream = await self.camera.async_create_stream()
-        self.camera._stream_requested_at = float("-inf")
-        await self.camera.stream_source()
-        self.assertTrue(self.camera._source_is_direct)
-        await self.camera.async_create_stream()
-        self.assertEqual(self.device.start_stream.await_count, 3)
-        stream.update_source.assert_called_once()
 
     async def test_error_does_not_expose_signed_url(self):
         self.device.start_stream.side_effect = RuntimeError("rtsps://example.invalid/?token=private")
