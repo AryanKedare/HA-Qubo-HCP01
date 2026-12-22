@@ -25,14 +25,35 @@ Other Qubo cameras/doorbells (HCD01, HCP, HCO series) may work for events; repor
 
 ## Installation
 
-### HACS (when repository access permits)
-This repository is currently private; manual installation is the reliable route. If you later make the repository public, configure HACS accordingly.
+### Automatic installation (Home Assistant Terminal & SSH)
+
+The repository is public, so no GitHub token is required. In the **Terminal & SSH** add-on, run:
+
+```sh
+curl -fsSLo /config/install-qubo.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/main/install.sh
+sh /config/install-qubo.sh
+```
+
+The installer validates the downloaded integration, backs up an existing
+`custom_components/qubo_doorbell` folder into `/config/qubo_doorbell_backups/`,
+and replaces only the integration files. It does not restart Home Assistant;
+**restart Home Assistant from Settings > System** to load the updated Python code.
+Re-run the same commands to update to the latest `main`.
+
+On Home Assistant Container or Core, where `/config` may not be the host path,
+use `sh install.sh /absolute/path/to/ha/config`. The script requires
+`curl` or `wget`, `tar`, and standard POSIX shell utilities. You can
+[review the script](install.sh) before executing it.
+
+### HACS (custom repository)
 
 1. HACS → ⋮ → **Custom repositories** → add `https://github.com/AryanKedare/Qubo-Camera`, type **Integration**.
 2. Install **Qubo Doorbell**, then restart Home Assistant.
 
-### Manual
-Copy `custom_components/qubo_doorbell` into your Home Assistant `config/custom_components/` folder and restart.
+### Manual installation
+
+Copy `custom_components/qubo_doorbell` into your Home Assistant
+`config/custom_components/` folder and restart.
 
 ## Setup
 Settings → Devices & services → **Add integration** → **Qubo Doorbell** → enter your Qubo email and password.
