@@ -104,28 +104,90 @@ async def test_stalled_subprocess_is_terminated_and_released(monkeypatch):
         await bridge.async_close()
 
 
-async def test_second_consumer_is_rejected_and_shutdown_cancels_owner(monkeypatch):
+async def test_two_consumers_share_single_cloud_session_and_receive_video(monkeypatch):
     started = asyncio.Event()
-    async def source():
+    deliver = asyncio.Event()
+    chunks = [b"\x47" + bytes(187), b""]
+
+    async def read(_size):
         started.set()
-        return "rtsps://example.invalid/stream"
+        await deliver.wait()
+        return chunks.pop(0)
+
+    source = LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="shared-session")
+    process = SimpleNamespace(stdout=SimpleNamespace(read=read), returncode=0)
+    execute = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
+    get_source = AsyncMock(return_value=source)
+    release = AsyncMock()
+    bridge = HevcBridge("ffmpeg", get_source, release)
+    url = await bridge.async_start()
+
+    async def wait_for_two_viewers():
+        while len(bridge._subscribers) < 2:
+            await asyncio.sleep(0.001)
+
+    try:
+        reader1, writer1 = await connect(url)
+        await asyncio.wait_for(started.wait(), 2)
+        reader2, writer2 = await connect(url)
+        await asyncio.wait_for(wait_for_two_viewers(), 2)
+        deliver.set()
+        responses = await asyncio.wait_for(
+            asyncio.gather(reader1.read(), reader2.read()), 3
+        )
+        for response in responses:
+            assert b"200 OK" in response
+            assert b"Content-Type: video/mp2t" in response
+            assert response.endswith(b"\x47" + bytes(187))
+            assert b"409 Conflict" not in response
+        get_source.assert_awaited_once()
+        execute.assert_awaited_once()
+        release.assert_awaited_once_with(source)
+        writer1.close()
+        writer2.close()
+        await writer1.wait_closed()
+        await writer2.wait_closed()
+    finally:
+        await bridge.async_close()
+
+
+async def test_shutdown_cancels_shared_producer_and_releases_lease(monkeypatch):
+    started = asyncio.Event()
+
     async def stalled_read(size):
+        started.set()
         await asyncio.sleep(100)
-    process = SimpleNamespace(stdout=SimpleNamespace(read=stalled_read), returncode=None, terminate=Mock(), wait=AsyncMock(return_value=0))
+
+    process = SimpleNamespace(
+        stdout=SimpleNamespace(read=stalled_read),
+        returncode=None,
+        terminate=Mock(),
+        wait=AsyncMock(return_value=0),
+    )
     execute = AsyncMock(return_value=process)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
     release = AsyncMock()
-    bridge = HevcBridge("ffmpeg", source, release)
+    get_source = AsyncMock(return_value="rtsps://example.invalid/stream")
+    bridge = HevcBridge("ffmpeg", get_source, release)
     url = await bridge.async_start()
     reader1, writer1 = await connect(url)
     await asyncio.wait_for(started.wait(), 2)
     reader2, writer2 = await connect(url)
-    assert b"409 Conflict" in await asyncio.wait_for(reader2.read(), 2)
-    writer2.close()
-    await writer2.wait_closed()
+
+    async def wait_for_two_viewers():
+        while len(bridge._subscribers) < 2:
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(wait_for_two_viewers(), 2)
     await bridge.async_close()
     process.terminate.assert_called_once()
     release.assert_awaited_once()
+    get_source.assert_awaited_once()
+    execute.assert_awaited_once()
     assert len(bridge._clients) == 0
+    assert len(bridge._subscribers) == 0
     writer1.close()
+    writer2.close()
     await writer1.wait_closed()
+    await writer2.wait_closed()
