@@ -37,6 +37,8 @@ Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exerc
 
 In **Settings → Devices & services → Qubo HCP01 → Configure**, enable **Force H.265/HEVC** for an affected camera. The default stays off. The integration applies the PR's input `-c:v hevc` and output `-copyinkf` options through HA's configured FFmpeg binary and feeds a correctly labeled MPEG-TS stream to HA. It obtains a fresh cloud session on reconnection and releases the previous lease.
 
+The loopback bridge fans out one FFmpeg process and one authenticated cloud session to concurrent Home Assistant/go2rtc viewers rather than returning HTTP 409 for a second viewer. A slow viewer is disconnected instead of blocking other viewers. This does not register a new go2rtc RTSP stream name; if go2rtc reports RTSP `DESCRIBE 404`, verify its stream alias separately.
+
 This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
 ## Included behavior
