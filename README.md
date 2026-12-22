@@ -84,6 +84,33 @@ and **fully restart Home Assistant** so it installs the updated requirement.
 If the warning persists, check the installed qubopy version and share a
 redacted, fresh trace. See [issue #2](https://github.com/AryanKedare/Qubo-Camera/issues/2).
 
+## v0.5.6: DTS timestamp recovery / expired URL retry
+
+Qubo HCP01 logs showed `No dts in 7 consecutive packets` followed by
+Wowza `404 Not Found` on retries. Home Assistant's PyAV stream worker
+rejects seven consecutive packets without decoding timestamps, and a live
+worker thread can continue retrying a signed RTSPS URL that is no longer
+valid.
+
+- Enable Home Assistant's supported `use_wallclock_as_timestamps` option
+  alongside RTSP-over-TCP to give packets timestamps derived from arrival
+  time. This is a compatibility workaround and does **not** repair damaged
+  video payloads or guarantee playback.
+- When the stream worker reports a new error after the currently minted
+  source, the next Home Assistant live-view request releases the owned
+  cloud session and re-mints a fresh RTSPS URL. Also permit renewal if the
+  worker is unavailable after its startup grace period. A running, healthy
+  worker continues to be reused.
+- No changes to MQTT or Qubo credentials are needed. Avoid viewing the same
+  single-consumer cloud stream simultaneously from multiple clients.
+
+**Validation status:** Python unit tests, installation and hassfest CI
+exercise the renewal logic, but a successful HCP01 Home Assistant live
+picture still requires physical verification. Automatic unattended URL
+renewal *within* a single HLS worker is not implemented. If video still
+does not load, inspect Home Assistant stream worker logs for errors
+without posting full signed RTSPS URLs or `wowzatoken` query strings.
+
 ## v0.5.5: Qubo streaming identity and non-blocking setup
 
 This release addresses the mismatch between the working `qubopy stream` command and
