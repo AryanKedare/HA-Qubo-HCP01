@@ -53,7 +53,7 @@ less. Otherwise use Home Assistant's transcoding option with adequate CPU.
 
 Qubo's cloud relay supports **one upstream stream consumer**, whereas HA HLS,
 HomeKit live viewing and HKSV recording can open **independent FFmpeg/RTSP
-connections**. Version 0.5.4 restores the original on-demand camera behavior and
+connections**. Version 0.5.5 coordinates camera and motion stream sessions but
 does **not** implement multi-client session coordination or a local RTSP
 restreaming server. Consequently:
 
