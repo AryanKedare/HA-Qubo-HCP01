@@ -39,6 +39,8 @@ In **Settings → Devices & services → Qubo HCP01 → Configure**, enable **Fo
 
 The loopback bridge fans out one FFmpeg process and one authenticated cloud session to concurrent Home Assistant/go2rtc viewers rather than returning HTTP 409 for a second viewer. A slow viewer is disconnected instead of blocking other viewers. This does not register a new go2rtc RTSP stream name; if go2rtc reports RTSP `DESCRIBE 404`, verify its stream alias separately.
 
+**Apple Home / HomeKit Bridge:** HomeKit live viewing typically requires an H.264 output. Leave HomeKit's **Cameras that support native H.264 streams** option *unchecked* for this camera, so the HomeKit bridge uses its default `libx264` encoder to transcode the HEVC source. Configure this under **Settings → Devices & services → HomeKit Bridge → Configure**. Do not select `video_codec: copy` for the HEVC source. The upstream HEVC bridge still serves MPEG-TS, with repeated PAT/PMT tables to help late-joining HomeKit readers recognize the stream. The bridge also serializes producer restarts and provides a bounded startup buffer for slow local viewers. If Apple Home still stalls, inspect the HomeKit FFmpeg stderr debug logs; transcoding from HEVC to H.264 can require significant CPU. Audio is off by default in HomeKit and should be tested separately once video works.
+
 This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
 ## Included behavior
