@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .entity import QuboEntity, is_camera_like
+from .session import get_session_gate
 
 _LOGGER = logging.getLogger(__name__)
 START_TIMEOUT = 25
@@ -45,8 +46,12 @@ class QuboLiveCamera(QuboEntity, Camera):
         QuboEntity.__init__(self, entry_id, device)
         Camera.__init__(self)
         self._attr_unique_id = f"{self._uuid}_live_stream"
-        self._stream_options = {"rtsp_transport": "tcp"}
+        self.stream_options["rtsp_transport"] = "tcp"
         self._view_lock = asyncio.Lock()
+        self._session_gate = get_session_gate(device)
+        self._session_id: str | None = None
+        self._source_url: str | None = None
+        self._source_is_direct = False
         self._live_enabled = True
         self._starting = False
         self._cloud_session_open = False
@@ -61,6 +66,8 @@ class QuboLiveCamera(QuboEntity, Camera):
     def has_active_viewer(self) -> bool:
         """Reserve the cloud session while starting or serving video."""
         if self._starting:
+            return True
+        if self._source_is_direct and time.monotonic() - self._stream_requested_at < 300:
             return True
         if self.stream is None:
             return False
@@ -92,15 +99,28 @@ class QuboLiveCamera(QuboEntity, Camera):
         motion = getattr(self._device, "_ha_motion_capture", None)
         if motion is not None and motion._busy:
             raise HomeAssistantError("Qubo motion capture is in progress; retry shortly.")
+        # HA HLS uses async_create_stream; HomeKit may call this method directly.
+        # Avoid opening a second Qubo cloud source while a viewer is active.
+        if self._cloud_session_open and self.has_active_viewer:
+            if self.stream is not None:
+                raise HomeAssistantError("A Qubo viewer already owns the cloud stream")
+            raise HomeAssistantError("Another Qubo client is using the cloud stream")
         self._starting = True
         try:
-            async with asyncio.timeout(START_TIMEOUT):
-                url = await self._device.start_stream(quality="high")
-            if not url:
-                raise HomeAssistantError("Qubo did not return a live stream.")
-            self._cloud_session_open = True
-            self._stream_requested_at = time.monotonic()
-            return str(url)
+            async with self._session_gate.lock:
+                async with asyncio.timeout(START_TIMEOUT):
+                    url = await self._device.start_stream(quality="high")
+                if not url:
+                    raise HomeAssistantError("Qubo did not return a live stream.")
+                self._cloud_session_open = True
+                self._session_id = getattr(url, "app_session_id", None) or getattr(
+                    self._device, "active_stream_session", None
+                )
+                self._source_url = str(url)
+                self._stream_requested_at = time.monotonic()
+                # HomeKit calls stream_source directly; there is no stop callback.
+                self._source_is_direct = not getattr(self, "_inside_create", False)
+                return self._source_url
         except Exception as err:  # noqa: BLE001
             # Exceptions can contain signed URLs. Only log the exception type.
             _LOGGER.warning("Qubo live stream could not start (%s)", type(err).__name__)
@@ -115,25 +135,56 @@ class QuboLiveCamera(QuboEntity, Camera):
         async with self._view_lock:
             if not self._live_enabled:
                 return None
-            if self.stream is not None and not self.has_active_viewer:
+            if self.stream is not None:
+                if self.has_active_viewer:
+                    return self.stream
+                # Reuse the registered HA Stream object; avoid accumulating
+                # stopped Stream objects and expired URLs in hass.data.
                 await self._async_stop_live()
-            return await super().async_create_stream()
+                self._inside_create = True
+                try:
+                    url = await self.stream_source()
+                finally:
+                    self._inside_create = False
+                if url:
+                    self.stream.update_source(url)
+                return self.stream
+            self._inside_create = True
+            try:
+                return await super().async_create_stream()
+            finally:
+                self._inside_create = False
 
     async def _async_stop_live(self) -> None:
         """Stop the local consumer and attempt cloud session teardown."""
         if self.stream is not None:
+            # HA's Stream.stop does not stop preloaded workers. Force a
+            # predictable local release for this on-demand camera.
+            settings = getattr(self.stream, "dynamic_stream_settings", None)
+            if settings is not None:
+                settings.preload_stream = False
             await self.stream.stop()
-            self.stream = None
-        if not self._cloud_session_open:
-            return
-        self._cloud_session_open = False
-        try:
-            async with asyncio.timeout(STOP_TIMEOUT):
-                stopped = await self._device.stop_stream(quality="high")
-            if not stopped:
+        async with self._session_gate.lock:
+            owned_session = self._session_id
+            self._session_id = None
+            self._source_url = None
+            self._source_is_direct = False
+            self._stream_requested_at = float("-inf")
+            self._cloud_session_open = False
+            # Never stop a session started by motion capture or another client.
+            if owned_session is None:
+                return
+            try:
+                async with asyncio.timeout(STOP_TIMEOUT):
+                    stopped = await self._device.stop_stream(
+                        app_session_id=owned_session, quality="high"
+                    )
+                if not stopped:
+                    _LOGGER.debug("Qubo cloud stream stop was not acknowledged")
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
                 _LOGGER.debug("Qubo cloud stream stop was not acknowledged")
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("Qubo cloud stream stop was not acknowledged")
 
     async def async_turn_off(self) -> None:
         """Release live video and prevent new viewers until turned on."""
