@@ -1,0 +1,20 @@
+# Example HomeKit configuration for a Qubo doorbell.
+# Replace all entity IDs with actual Home Assistant entity IDs.
+# Requires Home Assistant 2026.12+ for native HKSV recording.
+# UI: HomeKit accessory options -> Camera mode -> HomeKit Secure Video (H.264 recording).
+# Warning: Qubo cloud supports one upstream connection; this YAML does
+# not implement an RTSP restreamer or guarantee concurrent HA + HKSV viewing.
+homekit:
+  - name: Qubo Front Door
+    port: 21065
+    mode: accessory
+    filter:
+      include_entities:
+        - camera.doorbell_live_stream
+    entity_config:
+      camera.doorbell_live_stream:
+        name: Front Door
+        linked_doorbell_sensor: binary_sensor.doorbell_ring
+        linked_motion_sensor: binary_sensor.doorbell_motion
+        stream_count: 1
+        support_audio: false
