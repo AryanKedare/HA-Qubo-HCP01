@@ -4,9 +4,10 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+import json
 
 import pytest
-from qubopy import QuboMqttEvent
+from qubopy import QuboMqttEvent, QuboMqttListener
 from qubopy.exceptions import QuboConnectionError
 from homeassistant.components.event import EventDeviceClass
 
@@ -77,6 +78,52 @@ def test_missing_timestamp_or_control_topic_cannot_trigger_notification():
     updated.assert_not_called()
 
 
+async def test_real_sdk_dispatch_reports_other_telemetry_without_faking_a_detection():
+    listener, _, updated = adapter()
+    sdk = QuboMqttListener(SimpleNamespace(), unit_uuids=["unit"])
+    sdk.add_event_listener(listener._handle_event)
+    events = sdk._parse_events("/monitor/unit/cam/heartbeat", {
+        "devices": {"deviceUUID": "cam", "unitUUID": "unit", "timestamp": 1700000000000},
+    })
+    for event in events:
+        await sdk._dispatch_event(event)
+    data = listener.diagnostic_data()
+    assert data["monitor_events_received"] == 1
+    assert data["selected_camera_events_received"] == 1
+    assert data["services"] == {"heartbeat": 1}
+    assert listener.events_received == 0
+    updated.assert_not_called()
+
+
+def test_telemetry_diagnostics_are_bounded_and_exclude_values_and_identifiers():
+    listener, _, updated = adapter()
+    event = mqtt_event()
+    event.service = "heartbeat"
+    event.parameters = {"password": "private-password-value", "timestamp": "private-time-value"}
+    event.raw_payload = {"token": "private-token-value", "timestamp": "private-time-value"}
+    listener._handle_event(event)
+    event = mqtt_event(device="private-camera-uuid")
+    listener._handle_event(event)
+    event = mqtt_event(unit="private-unit-uuid")
+    listener._handle_event(event)
+    data = listener.diagnostic_data()
+    assert data["ignored_device_events"] == 1
+    assert data["ignored_unit_events"] == 1
+    assert data["last_selected_event"]["parameter_keys"] == ["password", "timestamp"]
+    assert data["last_selected_event"]["has_payload_timestamp"]
+    assert data["last_selected_event"]["has_parameter_timestamp"]
+    rendered = json.dumps(data)
+    for value in ["private-password-value", "private-token-value", "private-time-value", "private-camera-uuid", "private-unit-uuid"]:
+        assert value not in rendered
+    for index in range(50):
+        event = mqtt_event()
+        event.service = f"service_{index}"
+        event.parameters = {}
+        listener._handle_event(event)
+    assert len(listener.diagnostic_data()["services"]) <= 17
+    updated.assert_not_called()
+
+
 async def wait_until(predicate):
     async def wait():
         while not predicate():
@@ -106,7 +153,7 @@ async def test_failed_connection_retries_and_closes_without_exposing_response(mo
         first.stop.assert_awaited_once()
         assert "private-example-token" not in caplog.text
         assert factory.call_args.kwargs["unit_uuids"] == ["unit"]
-        second.add_event_listener.assert_called_once_with(listener._handle_event, service="recordingControl")
+        second.add_event_listener.assert_called_once_with(listener._handle_event)
         # Availability transitions are delivered even before a new detection.
         assert updated.call_args.args == ("cam", ())
     finally:

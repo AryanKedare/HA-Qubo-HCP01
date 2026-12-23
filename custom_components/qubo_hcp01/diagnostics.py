@@ -3,7 +3,7 @@
 from homeassistant.core import HomeAssistant
 
 from . import QuboConfigEntry
-from .const import CONF_FORCE_HEVC
+from .const import CONF_FORCE_HEVC, CONF_POLL_INTERVAL, CONF_QUALITY
 from .ptz import ptz_available
 
 
@@ -11,13 +11,16 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     coordinator = entry.runtime_data
     listener = getattr(coordinator, "detection_listener", None)
     return {
-        "integration_version": "0.3.2",
+        "integration_version": "0.3.3",
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
+        "quality": entry.options.get(CONF_QUALITY, "high"),
+        "poll_interval": entry.options.get(CONF_POLL_INTERVAL, 60),
         "cloud_read_success": coordinator.last_update_success,
         "live_detections": {
             "status": listener.status if listener is not None else "not_started",
             "events_received": listener.events_received if listener is not None else 0,
             "last_event_status": listener.last_event_status if listener is not None else "waiting",
+            "telemetry": listener.diagnostic_data() if listener is not None else None,
         },
         "cameras": [
             {
@@ -26,6 +29,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
                 "has_handle_name": bool(device.info.extra_data.get("handleName")),
                 "pan_tilt_available": ptz_available(device, coordinator.data[key]),
                 "event_history_available": coordinator.events_available.get(key, False),
+                "event_history_status": coordinator.event_history_status.get(key, "not_requested"),
                 "has_paired_stream_identity": key in coordinator.stream_user_app_ids,
                 "attributes": [
                     {"service": service, "attribute": attribute, "has_enum": bool(item.options)}

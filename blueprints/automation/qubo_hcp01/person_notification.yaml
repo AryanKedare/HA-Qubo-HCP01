@@ -6,6 +6,7 @@ blueprint:
     ignores motion-only events and state restoration. Requires Home Assistant
     2026.12.3 or newer and the Home Assistant app on the selected phone.
     Enable person detection in the Qubo app first.
+    After saving, Run actions can test phone delivery without a detection.
   domain: automation
   homeassistant:
     min_version: 2026.12.3
@@ -32,6 +33,8 @@ blueprint:
           max: 600
           unit_of_measurement: seconds
           mode: box
+variables:
+  detection_entity_id: !input detection_entity
 triggers:
   - trigger: event.received
     target:
@@ -43,8 +46,8 @@ actions:
   - device_id: !input phone
     domain: mobile_app
     type: notify
-    title: Qubo person detected
-    message: "{{ trigger.to_state.name }} detected a person."
+    title: Qubo person alert
+    message: "{{ state_attr(detection_entity_id, 'friendly_name') or 'Qubo camera' }}: person detection alert."
   - delay:
       seconds: !input cooldown
 mode: single

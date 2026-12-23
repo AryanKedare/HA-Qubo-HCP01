@@ -12,6 +12,8 @@ from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 import inspect
 import logging
+import re
+from typing import Any
 
 from qubopy import QuboClient, QuboMqttEvent, QuboMqttListener
 from qubopy.exceptions import QuboAuthError, QuboConnectionError
@@ -21,6 +23,13 @@ from .state import Detection, DetectionTracker, parse_mqtt_detection
 _LOGGER = logging.getLogger(__name__)
 _FRESHNESS = timedelta(minutes=5)
 _RETRY_INITIAL = 5
+
+
+def _protocol_label(value: Any) -> str:
+    """Export bounded protocol labels, never arbitrary payload values."""
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", value):
+        return value
+    return "other"
 
 
 class QuboDetectionListener:
@@ -53,6 +62,26 @@ class QuboDetectionListener:
         self._accept_after = datetime.now(timezone.utc)
         self.last_event_status = "waiting"
         self.events_received = 0
+        self.monitor_events_received = 0
+        self.selected_camera_events_received = 0
+        self.ignored_unit_events = 0
+        self.ignored_device_events = 0
+        self._service_counts: dict[str, int] = {}
+        self._last_selected_event: dict[str, Any] | None = None
+
+    def diagnostic_data(self) -> dict[str, Any]:
+        """Summarize monitor routing without IDs, parameter values or raw data."""
+        return {
+            "monitor_events_received": self.monitor_events_received,
+            "selected_camera_events_received": self.selected_camera_events_received,
+            "ignored_unit_events": self.ignored_unit_events,
+            "ignored_device_events": self.ignored_device_events,
+            "services": dict(self._service_counts),
+            "last_selected_event": (
+                {**self._last_selected_event, "parameter_keys": list(self._last_selected_event["parameter_keys"])}
+                if self._last_selected_event is not None else None
+            ),
+        }
 
     @property
     def available(self) -> bool:
@@ -109,7 +138,7 @@ class QuboDetectionListener:
                 unit_uuids=sorted(set(self._device_units.values())),
                 on_auth_failure=self._async_auth_failure,
             )
-            unsubscribe = listener.add_event_listener(self._handle_event, service="recordingControl")
+            unsubscribe = listener.add_event_listener(self._handle_event)
             try:
                 async with asyncio.timeout(25):
                     # Preserve the library's verified TLS/authentication defaults.
@@ -180,10 +209,35 @@ class QuboDetectionListener:
         """Accept only new, timestamped detections from the selected unit/device."""
         if self._closed or self._auth_failed:
             return
-        unit = self._device_units.get(event.device_uuid)
-        if not unit or event.unit_uuid != unit or event.service != "recordingControl":
+        if not isinstance(event.topic, str) or event.topic.strip("/").split("/", 1)[0] != "monitor":
             return
-        if event.topic.strip("/").split("/", 1)[0] != "monitor":
+        self.monitor_events_received += 1
+        if event.unit_uuid not in self._device_units.values():
+            self.ignored_unit_events += 1
+            return
+        unit = self._device_units.get(event.device_uuid)
+        if unit is None:
+            self.ignored_device_events += 1
+            return
+        if event.unit_uuid != unit:
+            self.ignored_unit_events += 1
+            return
+        self.selected_camera_events_received += 1
+        label = _protocol_label(event.service)
+        if label not in self._service_counts and len(self._service_counts) >= 16:
+            label = "other_services"
+        self._service_counts[label] = self._service_counts.get(label, 0) + 1
+        params = event.parameters if isinstance(event.parameters, dict) else {}
+        raw = event.raw_payload if isinstance(event.raw_payload, dict) else {}
+        self._last_selected_event = {
+            "service": _protocol_label(event.service),
+            "event_name": _protocol_label(event.event_name),
+            "parameter_keys": sorted({_protocol_label(key) for key in params})[:16],
+            "has_event_timestamp": event.timestamp is not None,
+            "has_payload_timestamp": raw.get("timestamp") is not None,
+            "has_parameter_timestamp": params.get("timestamp") is not None,
+        }
+        if event.service != "recordingControl":
             return
         self.events_received += 1
         detection = parse_mqtt_detection(event, event.device_uuid)
