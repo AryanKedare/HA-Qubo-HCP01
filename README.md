@@ -27,7 +27,7 @@ For manual installation:
 4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
 5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
 
-Home Assistant manages `qubopy==0.3.6`, `paho-mqtt>=2.1.0`, `go2rtc-client==0.4.0` and the FFmpeg/Stream/Media source dependencies. No separate MQTT broker is required. The optional relay client does not install a camera speaker backend.
+Home Assistant manages `qubopy==0.3.6`, `paho-mqtt>=2.1.0`, `go2rtc-client>=0.4.0` and the FFmpeg/Stream/Media source dependencies. No separate MQTT broker is required. The optional relay client does not install a camera speaker backend.
 
 Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
 

@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import io
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import subprocess
 import threading
@@ -201,7 +202,10 @@ def test_recording_arguments_reject_external_sources_and_invalid_bounds(tmp_path
 def test_actual_ffmpeg_copies_local_video_into_playable_bounded_mp4(tmp_path, codec):
     import imageio_ffmpeg
 
-    binary = imageio_ffmpeg.get_ffmpeg_exe()
+    # CI selects Ubuntu's maintained FFmpeg. The imageio Linux static binary
+    # crashes during these HTTP recording round trips; retain the full test
+    # against the distribution executable rather than skipping either codec.
+    binary = os.environ.get("QUBO_TEST_FFMPEG") or imageio_ffmpeg.get_ffmpeg_exe()
     video_encoder = "libx264" if codec == "h264" else "libx265"
     encoder_options = [] if codec == "h264" else ["-x265-params", "pools=1:frame-threads=1:log-level=error"]
     generated = subprocess.run([

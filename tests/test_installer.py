@@ -52,12 +52,13 @@ def test_installer_initial_install_and_upgrade_backup(installation):
     assert_config_preserved(config)
 
 
-def test_invalid_source_leaves_existing_integration_intact(installation):
+@pytest.mark.parametrize("missing", ["media.py", "video_constants.py", "media_library.py", "recordings.py", "relay.py"])
+def test_invalid_source_leaves_existing_integration_intact(installation, missing):
     source, component, config = installation
     target = config / "custom_components/qubo_hcp01"
     target.mkdir(parents=True)
     (target / "marker").write_text("keep")
-    (component / "media.py").unlink()
+    (component / missing).unlink()
     result = install(source, config)
     assert result.returncode != 0
     assert (target / "marker").read_text() == "keep"
