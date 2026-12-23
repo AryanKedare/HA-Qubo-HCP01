@@ -3,7 +3,7 @@
 set -eu
 
 CONFIG_DIR=${1:-${QUBO_CONFIG_DIR:-/config}}
-REF=${QUBO_REF:-codex/hcp01-apk-reconstruction}
+REF=${QUBO_REF:-master}
 WORK_DIR=""
 STAGE_DIR=""
 BACKUP=""
@@ -11,6 +11,15 @@ INSTALLED=0
 
 say() { printf '%s\n' "$*"; }
 die() { say "ERROR: $*" >&2; exit 1; }
+select_source() {
+  if [ -d "$1/custom_components/qubo_hcp01" ]; then
+    SOURCE="$1/custom_components/qubo_hcp01"
+  elif [ -d "$1/experiments/hcp01/custom_components/qubo_hcp01" ]; then
+    SOURCE="$1/experiments/hcp01/custom_components/qubo_hcp01"
+  else
+    die "HCP01 integration source is missing from the selected repository."
+  fi
+}
 cleanup() {
   result=$?
   trap - 0 INT TERM
@@ -45,11 +54,7 @@ WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/qubo-hcp01-install.XXXXXXXX") || die "Cann
 
 if [ -n "${QUBO_SOURCE_DIR:-}" ]; then
   case "$QUBO_SOURCE_DIR" in /*) ;; *) die "QUBO_SOURCE_DIR must be absolute." ;; esac
-  if [ -d "$QUBO_SOURCE_DIR/experiments/hcp01/custom_components/qubo_hcp01" ]; then
-    SOURCE="$QUBO_SOURCE_DIR/experiments/hcp01/custom_components/qubo_hcp01"
-  else
-    SOURCE="$QUBO_SOURCE_DIR/custom_components/qubo_hcp01"
-  fi
+  select_source "$QUBO_SOURCE_DIR"
   say "Using the selected local source."
 else
   ARCHIVE="$WORK_DIR/source.tar.gz"
@@ -74,7 +79,7 @@ else
   fi
   mkdir "$WORK_DIR/source"
   tar -xzf "$ARCHIVE" -C "$WORK_DIR/source" --strip-components=1 || die "Could not unpack source."
-  SOURCE="$WORK_DIR/source/experiments/hcp01/custom_components/qubo_hcp01"
+  select_source "$WORK_DIR/source"
 fi
 
 [ -d "$SOURCE" ] && [ ! -L "$SOURCE" ] || die "HCP01 integration source is missing."
@@ -111,4 +116,4 @@ grep '"version"' "$TARGET/manifest.json" || true
 [ -z "$BACKUP" ] || say "Previous integration saved to $BACKUP"
 say "Restart Home Assistant. Existing Qubo HCP01 entries keep their settings; new installations can add Qubo HCP01 in Settings > Devices & services."
 say "If video is blank or audio-only on a 3MP HCP01, enable Force H.265/HEVC in the integration options."
-say "For person alerts and Apple iCloud recording, follow experiments/hcp01/FEATURES.md in the repository."
+say "For person alerts and Apple iCloud recording, follow FEATURES.md in the repository."

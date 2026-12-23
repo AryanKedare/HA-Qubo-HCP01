@@ -4,7 +4,7 @@ This command-line test tool signs in normally to Qubo, discovers HCP01 cameras a
 
 ## Quick start
 
-From `experiments/hcp01` in the repository, or the root of the local-test ZIP:
+From the repository root, or the root of the local-test ZIP:
 
 ```sh
 python3 -m venv .venv

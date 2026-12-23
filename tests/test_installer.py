@@ -101,19 +101,40 @@ def test_symlinked_target_is_rejected(installation, tmp_path):
     assert (foreign / "marker").read_text() == "keep"
 
 
-def test_installer_archive_download_uses_git_root_layout(installation, tmp_path):
+@pytest.mark.parametrize("layout", [
+    "custom_components/qubo_hcp01",
+    "experiments/hcp01/custom_components/qubo_hcp01",
+])
+@pytest.mark.parametrize("requested_ref", [None, "reviewed-ref"])
+def test_installer_download_supports_repo_layouts_and_selected_ref(installation, tmp_path, layout, requested_ref):
     source, component, config = installation
     archive = tmp_path / "source.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
-        tar.add(component, arcname="git-ref-root/experiments/hcp01/custom_components/qubo_hcp01")
+        tar.add(component, arcname=f"git-ref-root/{layout}")
     tools = tmp_path / "bin"
     tools.mkdir()
     stub = tools / "curl"
-    stub.write_text('#!/bin/sh\nwhile [ "$#" -gt 0 ]; do\n case "$1" in -o) shift; cp "$QUBO_TEST_ARCHIVE" "$1"; exit 0 ;; esac\n shift\ndone\nexit 2\n')
+    stub.write_text('''#!/bin/sh
+for argument do
+  case "$argument" in
+    https://codeload.github.com/*) printf '%s\\n' "$argument" > "$QUBO_TEST_URL" ;;
+  esac
+done
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) shift; cp "$QUBO_TEST_ARCHIVE" "$1"; exit 0 ;; esac
+  shift
+done
+exit 2
+''')
     stub.chmod(0o755)
-    env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"], "QUBO_TEST_ARCHIVE": str(archive)}
+    requested_url = tmp_path / "requested-url"
+    env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"], "QUBO_TEST_ARCHIVE": str(archive), "QUBO_TEST_URL": str(requested_url)}
     env.pop("QUBO_SOURCE_DIR", None)
+    env.pop("QUBO_REF", None)
+    if requested_ref is not None:
+        env["QUBO_REF"] = requested_ref
     result = subprocess.run(["sh", str(SCRIPT), str(config)], env=env, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert requested_url.read_text().strip() == f"https://codeload.github.com/AryanKedare/Qubo-Camera/tar.gz/{requested_ref or 'master'}"
     assert (config / "custom_components/qubo_hcp01/media.py").is_file()
     assert_config_preserved(config)

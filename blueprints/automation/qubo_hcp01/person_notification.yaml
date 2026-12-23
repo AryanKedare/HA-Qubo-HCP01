@@ -9,7 +9,7 @@ blueprint:
   domain: automation
   homeassistant:
     min_version: 2026.12.3
-  source_url: https://github.com/AryanKedare/Qubo-Camera/blob/codex/hcp01-apk-reconstruction/experiments/hcp01/blueprints/automation/qubo_hcp01/person_notification.yaml
+  source_url: https://github.com/AryanKedare/Qubo-Camera/blob/master/blueprints/automation/qubo_hcp01/person_notification.yaml
   input:
     detection_entity:
       name: Qubo Detection entity
