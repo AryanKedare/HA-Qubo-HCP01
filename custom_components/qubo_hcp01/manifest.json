@@ -9,13 +9,13 @@
     "ffmpeg",
     "stream"
   ],
-  "documentation": "https://github.com/AryanKedare/Qubo-Camera/tree/codex/hcp01-apk-reconstruction/experiments/hcp01",
-  "issue_tracker": "https://github.com/AryanKedare/Qubo-Camera/issues",
+  "documentation": "https://github.com/AryanKedare/Qubo-Camera",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/AryanKedare/Qubo-Camera/issues",
   "requirements": [
     "qubopy==0.3.6",
-    "paho-mqtt==2.1.0"
+    "paho-mqtt>=2.1.0"
   ],
-  "version": "0.3.0"
+  "version": "0.3.1"
 }

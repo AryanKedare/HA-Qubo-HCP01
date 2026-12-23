@@ -1,6 +1,6 @@
 # PTZ, person alerts and iCloud recording
 
-Update with `install-hcp01.sh` from the `codex/hcp01-apk-reconstruction` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.3.0**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.3.1**.
 
 ## Pan and tilt
 
@@ -12,7 +12,7 @@ The buttons no longer depend on a discovered camera handle. They use the app's f
 
 Enable person detection for the camera in the Qubo app. The integration now opens an authenticated TLS connection to Qubo's monitor broker for live `recordingControl/stateChanged` events. It uses the existing Qubo account and a separate randomized MQTT client identifier. Home Assistant's local MQTT integration is not required.
 
-Import [the person notification blueprint](https://github.com/AryanKedare/Qubo-Camera/blob/codex/hcp01-apk-reconstruction/experiments/hcp01/blueprints/automation/qubo_hcp01/person_notification.yaml) at **Settings → Automations & scenes → Blueprints → Import blueprint**. Create an automation from it, choose the camera's **Detection** entity and your Home Assistant mobile app device, then save. The default alert cooldown is 30 seconds. The blueprint requires Home Assistant 2026.12.3 or newer.
+Import [the person notification blueprint](https://github.com/AryanKedare/Qubo-Camera/blob/master/blueprints/automation/qubo_hcp01/person_notification.yaml) at **Settings → Automations & scenes → Blueprints → Import blueprint**. Create an automation from it, choose the camera's **Detection** entity and your Home Assistant mobile app device, then save. The default alert cooldown is 30 seconds. The blueprint requires Home Assistant 2026.12.3 or newer.
 
 The blueprint uses HA's [Event received trigger](https://www.home-assistant.io/triggers/event.received/) with event type `person`. Motion-only events do not send person alerts. Historical startup events, duplicate events and invalid timestamps are suppressed. Live messages must carry a timestamp newer than this listener's startup; check the camera's clock if diagnostics report rejected timestamps.
 

@@ -5,42 +5,30 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  camera-tests:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.12', '3.14']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      # Exercise the actual pinned upstream library, not just HA boundary doubles.
-      - run: python -m pip install "qubopy[mqtt]==0.3.6"
-      - run: python -m compileall -q custom_components tests
-      - run: python -m unittest discover -s tests -v
-
-
   installer-smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check installer shell syntax
+        run: sh -n install-hcp01.sh
       - name: Validate initial install, upgrade backup and config preservation
         run: |
           set -eu
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
           printf 'default_config:\n' > "$root/configuration.yaml"
-          QUBO_SOURCE_DIR="$GITHUB_WORKSPACE" sh install.sh "$root"
-          test -f "$root/custom_components/qubo_doorbell/camera.py"
-          test -f "$root/custom_components/qubo_doorbell/manifest.json"
-          printf 'old-install\n' > "$root/custom_components/qubo_doorbell/old-marker.txt"
-          QUBO_SOURCE_DIR="$GITHUB_WORKSPACE" sh install.sh "$root"
-          test -f "$root/custom_components/qubo_doorbell/camera.py"
-          test ! -e "$root/custom_components/qubo_doorbell/old-marker.txt"
-          find "$root/qubo_doorbell_backups" -name old-marker.txt | grep -q .
+          QUBO_SOURCE_DIR="$GITHUB_WORKSPACE" sh install-hcp01.sh "$root"
+          test -f "$root/custom_components/qubo_hcp01/camera.py"
+          test -f "$root/custom_components/qubo_hcp01/manifest.json"
+          printf 'old-install\n' > "$root/custom_components/qubo_hcp01/old-marker.txt"
+          QUBO_SOURCE_DIR="$GITHUB_WORKSPACE" sh install-hcp01.sh "$root"
+          test -f "$root/custom_components/qubo_hcp01/camera.py"
+          test ! -e "$root/custom_components/qubo_hcp01/old-marker.txt"
+          find "$root/qubo_hcp01_backups" -name old-marker.txt | grep -q .
           grep -q 'default_config:' "$root/configuration.yaml"
 
 

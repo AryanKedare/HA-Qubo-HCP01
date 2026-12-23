@@ -6,18 +6,18 @@ An original custom integration for the Qubo HCP01 Cam 360, based on the supplied
 
 ## Install
 
-The HCP01 source is under `experiments/hcp01`; the terminal installer below installs this component.
+The integration is in `custom_components/qubo_hcp01` at the repository root.
 
 In Home Assistant's **Terminal & SSH** add-on, download and run the HCP01 installer:
 
 ```sh
-curl -fsSLo /config/install-qubo-hcp01.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/codex/hcp01-apk-reconstruction/install-hcp01.sh
+curl -fsSLo /config/install-qubo-hcp01.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/master/install-hcp01.sh
 sh /config/install-qubo-hcp01.sh
 ```
 
 The installer stages the integration and backs up an existing folder under `/config/qubo_hcp01_backups/`. Restart Home Assistant after installation, then add **Qubo HCP01** in **Settings → Devices & services**. Re-run the same commands to update.
 
-For Container/Core with a different config mount, pass its absolute path: `sh install-qubo-hcp01.sh /path/to/ha/config`. To install from a reviewed local checkout, set `QUBO_SOURCE_DIR=/path/to/Qubo-Camera`. `QUBO_REF` can select an explicit Git ref; it defaults to this feature branch.
+For Container/Core with a different config mount, pass its absolute path: `sh install-qubo-hcp01.sh /path/to/ha/config`. To install from a reviewed local checkout, set `QUBO_SOURCE_DIR=/path/to/Qubo-Camera`. `QUBO_REF` can select an explicit Git ref; it defaults to `master`.
 
 For manual installation:
 
@@ -27,7 +27,7 @@ For manual installation:
 4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
 5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
 
-The Python dependency `qubopy==0.3.6` and the FFmpeg/Stream integration dependencies are managed by Home Assistant. No separate MQTT broker is required. The HCP01 component uses this installer or manual installation rather than the repository's Doorbell installer.
+Home Assistant manages `qubopy==0.3.6`, `paho-mqtt>=2.1.0` and the FFmpeg/Stream integration dependencies. No separate MQTT broker is required.
 
 Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
 
@@ -45,7 +45,7 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
-Version **0.3.0** adds the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
+Version **0.3.1** fixes installation and CI for the repository root layout. The 0.3.0 feature update added the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
 
 ## Included behavior
 
@@ -60,7 +60,7 @@ Version **0.3.0** adds the app's final cloud PTZ command envelope, live person/m
 | Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
 | Motion tracking | Hidden in this APK's HCP01 profile; switch starts disabled and is created only if reported. |
 | Wi-Fi / SD card | Reported signal, SD status and capacity values. Storage keeps its original value because its unit was not established. |
-| Restart | Diagnostic button, disabled by default; uses the app's final cloud command envelope and discovered unit/entity binding. |
+| Restart | Diagnostic button, disabled by default; requires a discovered camera handle. |
 | Session renewal | Stores issued tokens and its own stable login-device ID; supports reauthentication. Passwords and OTPs are not stored. |
 
 Entities depend on actual reported capabilities. Missing or invalid camera state is unavailable, rather than assumed active. A settings write is followed by a read; the UI continues to show reported device state. Cloud acceptance alone does not prove that the camera applied a setting.

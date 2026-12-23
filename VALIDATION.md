@@ -15,7 +15,7 @@ No Qubo account/camera was contacted by these tests. The browser preview is vide
 
 ## Home Assistant integration suite
 
-Final suite: **141 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
+Final suite: **144 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.
 
@@ -33,7 +33,8 @@ The test environment also used the release's Stream requirements: PyAV 19.0.2, N
 - Real coordinator construction/shutdown; mocked cloud session teardown and HA shared-session ownership.
 - Camera on/off delegates to privacy, stops its media consumer and keeps a disabled camera controllable.
 - Notification blueprint and input substitution validated with HA's actual blueprint and Event received trigger schemas. Phone delivery requires user setup and was not exercised.
-- The merged existing qubo_doorbell suite passed 31 separate tests; both merge workflows also passed on GitHub.
+- Repository-root install/upgrade and archive downloads: the default `master` ref, an explicitly selected ref, and both current and historical layouts.
+- CI uses the HA pytest runtime for integration tests and checks the standalone tool separately without Home Assistant on Python 3.12 and 3.14.2.
 - PR #6 codec-option ordering, loopback MPEG-TS delivery, shared concurrent consumers, bounded queues and serialized producer restarts, stalled-process termination and exact cloud-lease release.
 - Installer initial install, upgrade backup, malformed source/domain rejection, failed-activation rollback, symlink rejection and Git archive layout.
 
@@ -52,4 +53,4 @@ python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
 
-The repository's separate HCP01 workflow runs this suite on its selected branch. A remote CI result is separate from the local result above.
+The repository's HCP01 workflow runs this suite from the repository root. The Validate workflow checks the installer and runs hassfest. Remote CI results are separate from the local results above.
