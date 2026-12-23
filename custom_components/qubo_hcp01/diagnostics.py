@@ -3,7 +3,7 @@
 from homeassistant.core import HomeAssistant
 
 from . import QuboConfigEntry
-from .const import CONF_FORCE_HEVC, CONF_POLL_INTERVAL, CONF_QUALITY
+from .const import CONF_FORCE_HEVC, CONF_HARDWARE_H264, CONF_POLL_INTERVAL, CONF_QUALITY
 from .ptz import ptz_available
 
 
@@ -11,8 +11,9 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     coordinator = entry.runtime_data
     listener = getattr(coordinator, "detection_listener", None)
     return {
-        "integration_version": "0.3.3",
+        "integration_version": "0.3.4",
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
+        "hardware_h264": entry.options.get(CONF_HARDWARE_H264, False),
         "quality": entry.options.get(CONF_QUALITY, "high"),
         "poll_interval": entry.options.get(CONF_POLL_INTERVAL, 60),
         "cloud_read_success": coordinator.last_update_success,

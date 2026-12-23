@@ -15,7 +15,7 @@ No Qubo account/camera was contacted by these tests. The browser preview is vide
 
 ## Home Assistant integration suite
 
-Final suite: **149 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
+Final suite: **172 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.
 
@@ -33,15 +33,20 @@ The test environment also used the release's Stream requirements: PyAV 19.0.2, N
 - Real coordinator construction/shutdown; mocked cloud session teardown and HA shared-session ownership.
 - Camera on/off delegates to privacy, stops its media consumer and keeps a disabled camera controllable.
 - Notification blueprint and input substitution validated with HA's actual blueprint and Event received trigger schemas. Its phone message renders without a trigger for manual Run actions testing. Phone delivery requires user setup and was not exercised.
+- Live person events up to two minutes ahead are delivered once with their original identity and normalized delivery time. Larger future offsets, historical startup events and wrong-device messages remain rejected; only the signed clock difference is exported.
 - Monitor telemetry diagnostics are bounded, do not manufacture detections from other services, and exclude payload values, raw messages and device/unit identifiers. History diagnostics retain error classes without response text.
 - Repository-root install/upgrade and archive downloads: the default `master` ref, an explicitly selected ref, and both current and historical layouts.
 - CI uses the HA pytest runtime for integration tests and checks the standalone tool separately without Home Assistant on Python 3.12 and 3.14.2.
 - PR #6 codec-option ordering, loopback MPEG-TS delivery, shared concurrent consumers, bounded queues and serialized producer restarts, stalled-process termination and exact cloud-lease release.
+- Pi 4 output remains opt-in; option validation rejects unavailable hardware without saving, avoids probing an encoder already in use, and permits reverting without hardware access. Probe timeouts and cancellation kill and reap the synthetic-test subprocess.
+- The synthetic preflight decodes 35 H.264 frames and independently decodes a later keyframe to check headers. A real FFmpeg synthetic 2304×1296 input is resized to 1920×1080 H.264 at 15 FPS; PyAV decodes all frames and can independently decode the second GOP with its repeated headers. This test substitutes `libx264` for the unavailable Pi hardware encoder, keeping the production filters, GOP, bitstream filter and MPEG-TS arguments. Test requirements include HA's ha-ffmpeg 3.2.2 and imageio-ffmpeg 0.6.0 as a portable test executable.
 - Installer initial install, upgrade backup, malformed source/domain rejection, failed-activation rollback, symlink rejection and Git archive layout.
 
 ## Not checked
 
 No Qubo account, SMS, device, cloud API, emulator or live media stream was contacted. Network boundaries use synthetic responses. Tests do not establish current-cloud acceptance, firmware support, camera acknowledgements, codecs, concurrent players, event latency or full app parity.
+
+No Raspberry Pi hardware encoder is present on the macOS test host or GitHub runner. The Pi 4 V4L2 encoder, live picture quality, CPU improvement and Apple Home/HKSV playback remain unverified on hardware. Enabling the option runs its actual encode/decode test inside the user's HA Core container. HEVC decoding and scaling are still performed by FFmpeg and may use substantial CPU.
 
 The local macOS host lacks the optional native TurboJPEG accelerator. Camera imports can log a fallback message; no image-decoding or performance claim is made. The suite reports one upstream aiohttp inheritance deprecation warning. The MQTT runtime uses paho-mqtt 2.1.0, matching HA's MQTT dependency.
 

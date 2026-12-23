@@ -86,13 +86,18 @@
     "step": {
       "init": {
         "title": "Camera settings",
-        "description": "Choose polling, video quality and the optional HEVC workaround. Enable Force HEVC only for cameras whose H.265 video is mislabeled H.264 by the cloud relay (audio-only or blank picture).",
+        "description": "Choose polling, video quality and the HEVC workaround for mislabeled HCP01 streams. Optional Pi 4 hardware H.264 output shares a 1080p/15 FPS stream with HA and Apple Home. After enabling it, select this camera as native H.264 in HomeKit Bridge. Turn that HomeKit selection off again before disabling this option.",
         "data": {
           "poll_interval": "Update interval in seconds (30\u2013300)",
           "quality": "Live video quality",
-          "force_hevc": "Force H.265/HEVC (mislabeled HCP01 streams)"
+          "force_hevc": "Force H.265/HEVC (mislabeled HCP01 streams)",
+          "hardware_h264": "Pi 4 hardware H.264 output (experimental)"
         }
       }
+    },
+    "error": {
+      "hardware_h264_requires_hevc": "Enable Force H.265/HEVC before using Pi 4 hardware H.264 output.",
+      "hardware_h264_unavailable": "The hardware encoder was unavailable or failed its test inside Home Assistant. Leave this option off to keep the original stream."
     }
   }
 }
