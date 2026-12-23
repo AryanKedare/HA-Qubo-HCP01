@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import QuboConfigEntry
-from .entity import QuboEntity
+from .entity import QuboEntity, async_watch_reported_entities
 from .state import number
 
 SENSORS = (
@@ -25,12 +25,15 @@ SENSORS = (
 
 async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(
-        QuboStateSensor(coordinator, key, spec)
-        for key, state in coordinator.data.items()
-        for spec in SENSORS
-        if (spec[2], spec[3]) in state.attributes
-        and not (spec[0] == "night_mode_legacy" and ("nightModeControl", "mpc_nightMode") in state.attributes)
+    async_watch_reported_entities(
+        entry, async_add_entities,
+        lambda: (
+            QuboStateSensor(coordinator, key, spec)
+            for key, state in coordinator.data.items()
+            for spec in SENSORS
+            if (spec[2], spec[3]) in state.attributes
+            and not (spec[0] == "night_mode_legacy" and ("nightModeControl", "mpc_nightMode") in state.attributes)
+        ),
     )
 
 

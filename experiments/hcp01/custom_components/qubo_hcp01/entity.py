@@ -1,11 +1,39 @@
 """Shared entity identity and availability."""
 
+from collections.abc import Callable, Iterable
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import QuboCoordinator
 from .state import CameraState
+
+
+@callback
+def async_watch_reported_entities(
+    entry: ConfigEntry[QuboCoordinator],
+    async_add_entities: AddEntitiesCallback,
+    discover: Callable[[], Iterable["QuboEntity"]],
+) -> None:
+    """Add capabilities that arrive in later shadows without a reload."""
+    known: set[str] = set()
+
+    @callback
+    def async_discover() -> None:
+        additions: list[QuboEntity] = []
+        for entity in discover():
+            if entity.unique_id is not None and entity.unique_id not in known:
+                known.add(entity.unique_id)
+                additions.append(entity)
+        if additions:
+            async_add_entities(additions)
+
+    async_discover()
+    entry.async_on_unload(entry.runtime_data.async_add_listener(async_discover))
 
 
 class QuboEntity(CoordinatorEntity[QuboCoordinator]):

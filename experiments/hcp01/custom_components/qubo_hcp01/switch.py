@@ -7,7 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import QuboConfigEntry
-from .entity import QuboEntity
+from .entity import QuboEntity, async_watch_reported_entities
 from .state import as_bool, boolean_value
 
 # Motion tracking is hidden in the HCP01 app profile, so it starts disabled.
@@ -20,11 +20,14 @@ SETTINGS = (
 
 async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(
-        QuboSettingSwitch(coordinator, device_id, spec)
-        for device_id, state in coordinator.data.items()
-        for spec in SETTINGS
-        if (spec[2], spec[3]) in state.attributes
+    async_watch_reported_entities(
+        entry, async_add_entities,
+        lambda: (
+            QuboSettingSwitch(coordinator, device_id, spec)
+            for device_id, state in coordinator.data.items()
+            for spec in SETTINGS
+            if (spec[2], spec[3]) in state.attributes
+        ),
     )
 
 

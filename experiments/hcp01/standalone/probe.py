@@ -23,7 +23,7 @@ import sys
 import tempfile
 import threading
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from uuid import uuid4
 import webbrowser
@@ -39,15 +39,18 @@ class ProbeError(Exception):
 
 
 def protocol():
-    """Load only the three HA-independent source files, bypassing HA bootstrap."""
+    """Load HA-independent protocol modules, bypassing the HA bootstrap."""
     global _protocol
     if _protocol is None:
         modules = {}
-        for name in ("api", "state", "stream_identity", "media"):
+        package = ModuleType("_hcp01_local")
+        package.__path__ = [str(ROOT / "custom_components" / "qubo_hcp01")]
+        sys.modules[package.__name__] = package
+        for name in ("state", "api", "stream_identity", "media", "ptz"):
             path = ROOT / "custom_components" / "qubo_hcp01" / f"{name}.py"
             if not path.is_file():
                 raise ProbeError("Keep standalone/ beside custom_components/. Download the complete local-test bundle.")
-            module_name = f"_hcp01_local_{name}"
+            module_name = f"_hcp01_local.{name}"
             spec = importlib.util.spec_from_file_location(module_name, path)
             if spec is None or spec.loader is None:
                 raise ProbeError("Could not load the local protocol files")
@@ -250,13 +253,10 @@ async def change_privacy(client, device, enabled):
 
 async def move_camera(device, direction):
     state = protocol().state.parse_shadow(await device.refresh())
-    if protocol().state.as_bool(state.get("cameraFunction", "state")) is not True:
-        raise ProbeError("Confirm the camera is active and privacy is off before moving it")
-    handle = device.info.extra_data.get("handleName")
-    if not isinstance(handle, str) or not handle:
-        raise ProbeError("Discovery did not provide the camera handleName")
+    if not protocol().ptz.ptz_available(device, state):
+        raise ProbeError("Confirm the camera is active, privacy is off, and cloud discovery returned a complete camera binding")
     command = {"up": "moveUp", "down": "moveDown", "left": "moveLeft", "right": "moveRight"}[direction]
-    await device.send_service_command("panTiltControl", command, handle_name=handle)
+    await protocol().ptz.async_send_ptz(device.client, device, command)
     print(f"Cloud accepted {command}; observe the camera to confirm movement.")
 
 

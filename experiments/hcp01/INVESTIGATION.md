@@ -92,7 +92,7 @@ Its native body omits `instanceId`. The integration uses these separate paths in
 {"devices":{"handleName":"<handle>","deviceUUID":"<uuid>","services":{"panTiltControl":{"commands":{"moveLeft":{"parameters":{},"instanceId":0}}}}}}
 ```
 
-The DEX REST builder explicitly selects PUT and the `/devices/{device}/command` route. The integration uses that command envelope and requires the actual discovered `handleName`. It does not guess absolute coordinates or motor bounds. The exact runtime selection between this cloud route and the app's separately named MQTT path was not observed. [APK-DEX-004; command endpoint trace]
+The DEX REST builder explicitly selects PUT and the `/devices/{device}/command` route. The resource above is an intermediate envelope. A later caller trace establishes that the final cloud body wraps the command in `payload` and a `/control/<unit>/<device>/panTiltControl` topic, omitting `handleName`. Version 0.3.0 uses that final envelope. It does not guess absolute coordinates or motor bounds. See [APK-PTZ-002](evidence/features-2026-12-23.md). [APK-DEX-004; command endpoint trace]
 
 ### Night vision and rotation
 
@@ -155,8 +155,12 @@ The next useful evidence is the integration's sanitized HA diagnostics, exact HA
 
 Reviewed [qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6), head `e5907ff7d0ac985a9422639b866fc7f486c3e28e`. It was open at review time and changes the upstream CLI, not its released Python camera API. The author reports HCP01 3MP HEVC mislabeled as H.264 in relay SDP, causing video loss during stream copy.
 
-The integration adds an opt-in Force HEVC option. Its loopback bridge invokes HA's configured FFmpeg binary with `-c:v hevc` before `-i` and `-copyinkf` after the stream-copy options. It preserves source video/audio, permits one consumer, obtains a fresh cloud session per connection, bounds stalls and releases the exact owned session on exit. The released `qubopy==0.3.6` pin remains valid because this implementation does not call the unreleased CLI flag.
+The integration adds an opt-in Force HEVC option. Its loopback bridge invokes HA's configured FFmpeg binary with `-c:v hevc` before `-i` and `-copyinkf` after the stream-copy options. It preserves source video/audio, fans out a shared producer to multiple local consumers, obtains a fresh cloud session per producer, bounds stalls and releases the exact owned session on exit. The released `qubopy==0.3.6` pin remains valid because this implementation does not call the unreleased CLI flag.
 
 The standalone preview also accepts `--force-hevc` and an optional `--ffmpeg` binary path. The default preview uses its existing PyAV path. The user reported the standalone tester working, without an itemized feature checklist. The HEVC path has offline protocol/transport coverage, but its hardware result is not claimed here.
 
 `install-hcp01.sh` downloads this branch (or a selected `QUBO_REF`), validates the component, stages the code on the destination filesystem, backs up an existing component and restores it if activation fails. Disposable configuration tests cover installation, upgrades, bad sources/domains, rollback, symlinks and archive layout.
+
+## Feature follow-up (0.3.0)
+
+[The feature findings](evidence/features-2026-12-23.md) correct the PTZ cloud envelope, establish the live monitor event adapter and document the unresolved talkback/recording interfaces. [FEATURES.md](FEATURES.md) covers mobile notification setup and Core HomeKit Secure Video linking. The user's stream recovery and shared-producer branches were merged with their history preserved. Hardware acknowledgement, phone delivery and iCloud recordings remain unverified.

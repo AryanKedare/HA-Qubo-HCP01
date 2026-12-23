@@ -14,14 +14,16 @@ from qubopy.devices.camera import QuboCamera
 from qubopy.exceptions import QuboAuthError, QuboError
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .auth import async_persist_tokens
 from .api import async_write_attribute
 from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, DOMAIN
-from .state import CameraState, DetectionTracker, as_bool, parse_shadow, supported_model
+from .detections import QuboDetectionListener
+from .ptz import PTZ_COMMANDS, async_send_ptz, ptz_available
+from .state import CameraState, Detection, DetectionTracker, as_bool, parse_shadow, supported_model
 from .stream_identity import stream_user_app_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +48,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self.stream_user_app_ids: dict[str, str] = {}
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
+        self.detection_listener: QuboDetectionListener | None = None
         self._closed = False
 
     async def async_discover(self) -> None:
@@ -66,6 +69,29 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             key: identity for key, device in self.devices.items()
             if (identity := stream_user_app_id(devices, device)) is not None
         }
+
+    async def async_start_detections(self) -> None:
+        """Start monitor telemetry in the background after entities are ready."""
+        self.detection_listener = QuboDetectionListener(
+            self.client,
+            {key: device.unit_id for key, device in self.devices.items()},
+            self._detection_trackers,
+            self._async_detection_update,
+            lambda: self.entry.async_start_reauth(self.hass),
+        )
+        await self.detection_listener.async_start()
+
+    @callback
+    def _async_detection_update(self, device_id: str, events: tuple[Detection, ...]) -> None:
+        """Deliver a push without marking failed shadow polling as successful."""
+        if self._closed or not self.data or device_id not in self.data:
+            return
+        self.data[device_id] = replace(self.data[device_id], detections=events)
+        self.async_update_listeners()
+        try:
+            async_persist_tokens(self.hass, self.entry, self.client.auth)
+        except QuboAuthError:
+            self.entry.async_start_reauth(self.hass)
 
     async def _async_update_data(self) -> dict[str, CameraState]:
         result: dict[str, CameraState] = {}
@@ -97,6 +123,11 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                     events = self._detection_trackers[key].consume(records, key)
                     result[key] = replace(result[key], detections=events)
                     self.events_available[key] = True
+                    if events:
+                        # History and MQTT share identities. Deliver these now:
+                        # an unrelated shadow failure must not discard an event
+                        # that would then be considered a duplicate live push.
+                        self._async_detection_update(key, events)
             except QuboAuthError as err:
                 raise ConfigEntryAuthFailed("Qubo session expired; sign in again") from err
             except (QuboError, TimeoutError, ValueError, TypeError):
@@ -126,22 +157,25 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
 
     async def async_command(self, device_id: str, command: str) -> None:
         """Only the four app PTZ commands and the declared reboot are exposed."""
-        if command in ("moveUp", "moveDown", "moveLeft", "moveRight"):
-            service = "panTiltControl"
-            if as_bool(self.data[device_id].get("cameraFunction", "state")) is not True:
-                raise HomeAssistantError("Confirm the camera is active with privacy mode off before moving it")
+        device = self.devices[device_id]
+        is_ptz = command in PTZ_COMMANDS
+        if is_ptz:
+            if not ptz_available(device, self.data[device_id]):
+                raise HomeAssistantError("Confirm the camera is available with privacy mode off and its cloud binding is complete before moving it")
         elif command == "reboot":
             service = "deviceReboot"
         else:
             raise HomeAssistantError("Unsupported camera command")
-        device = self.devices[device_id]
         handle = device.info.extra_data.get("handleName")
-        if not isinstance(handle, str) or not handle:
+        if not is_ptz and (not isinstance(handle, str) or not handle):
             raise HomeAssistantError("Cloud discovery did not provide the camera handleName")
         async with self._locks[device_id]:
             try:
                 async with asyncio.timeout(30):
-                    await device.send_service_command(service, command, handle_name=handle)
+                    if is_ptz:
+                        await async_send_ptz(self.client, device, command)
+                    else:
+                        await device.send_service_command(service, command, handle_name=handle)
             except QuboAuthError as err:
                 self.entry.async_start_reauth(self.hass)
                 raise HomeAssistantError("Qubo sign-in is required") from err
@@ -203,6 +237,8 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         if self._closed:
             return
         self._closed = True
+        if listener := getattr(self, "detection_listener", None):
+            await listener.async_close()
         try:
             async with asyncio.timeout(10):
                 for key, sessions in self._stream_sessions.items():

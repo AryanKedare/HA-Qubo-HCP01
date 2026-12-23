@@ -10,6 +10,25 @@ from custom_components.qubo_hcp01.camera import QuboCloudCamera
 from custom_components.qubo_hcp01.state import Attribute, CameraState
 
 
+async def test_camera_power_uses_privacy_api_and_closes_media_on_off():
+    co = SimpleNamespace(
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
+        async_write=AsyncMock(), last_update_success=True,
+    )
+    entity = QuboCloudCamera(co, "cam")
+    entity.stream = SimpleNamespace(stop=AsyncMock())
+    bridge = entity._hevc_bridge = SimpleNamespace(async_close=AsyncMock())
+    await entity.async_turn_off()
+    co.async_write.assert_awaited_once_with("cam", "cameraFunction", "state", "disable")
+    entity.stream.stop.assert_awaited_once()
+    bridge.async_close.assert_awaited_once()
+    # State stays reported; accepting a write does not prove the device changed.
+    assert entity.is_on
+    await entity.async_turn_on()
+    assert co.async_write.await_args.args == ("cam", "cameraFunction", "state", "enable")
+
+
 async def test_camera_is_initialized_and_delegates_stream_open():
     co = SimpleNamespace(
         devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
@@ -20,15 +39,18 @@ async def test_camera_is_initialized_and_delegates_stream_open():
     entity = QuboCloudCamera(co, "cam")
     assert entity.access_tokens
     assert entity.use_stream_for_stills is True
-    assert entity.supported_features == CameraEntityFeature.STREAM
+    assert entity.supported_features == CameraEntityFeature.STREAM | CameraEntityFeature.ON_OFF
     assert entity.is_on is True
     assert entity.available is True
-    assert entity.stream_options == {"rtsp_transport": "tcp"}
+    assert entity.stream_options == {"rtsp_transport": "tcp", "use_wallclock_as_timestamps": True}
     assert await entity.stream_source() == "rtsps://example.invalid/session"
     co.async_stream_source.assert_awaited_once_with("cam")
     co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("disable")})
     assert entity.is_on is False
     entity.stream = SimpleNamespace(available=False)
+    # A stopped stream must not block turning a privacy-disabled camera on.
+    assert entity.available is True
+    co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("enable")})
     assert entity.available is False
     entity.stream = None
     co.data["cam"] = CameraState()

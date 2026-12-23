@@ -184,42 +184,81 @@ def parse_detection(record: Any, device_id: str) -> Detection | None:
             return None
     if not isinstance(payload, dict) or not isinstance(payload.get("stateChanged"), dict):
         return None
-    changed = payload["stateChanged"]
-    if str(changed.get("record", "")).lower() == "stop":
+    return _detection_from_parameters(device_id, record.get("timestamp"), payload["stateChanged"])
+
+
+def parse_mqtt_detection(event: Any, device_id: str) -> Detection | None:
+    """Decode qubopy's normalized recordingControl/stateChanged telemetry.
+
+    HCP01's packaged trigger definitions declare the same cause values as the
+    REST RawEvent history. Other services/events are deliberately not inferred.
+    """
+    if (
+        getattr(event, "device_uuid", None) != device_id
+        or getattr(event, "service", None) != "recordingControl"
+        or getattr(event, "event_name", None) != "stateChanged"
+    ):
+        return None
+    parameters = getattr(event, "parameters", None)
+    if not isinstance(parameters, dict):
+        return None
+    return _detection_from_parameters(device_id, getattr(event, "timestamp", None), parameters)
+
+
+def _detection_from_parameters(device_id: str, timestamp_value: Any, changed: dict[str, Any]) -> Detection | None:
+    if str(changed.get("record", "")).strip().lower() == "stop":
         return None
     cause = changed.get("cause")
     if not isinstance(cause, str):
         return None
     kind = "person" if "person" in cause.lower() else "motion" if "motion" in cause.lower() else None
-    timestamp = event_timestamp(record.get("timestamp"))
+    timestamp = event_timestamp(timestamp_value)
     if kind is None or timestamp is None:
         return None
-    return Detection(kind, timestamp, (device_id, timestamp.isoformat(), cause))
+    return Detection(kind, timestamp, (device_id, timestamp.isoformat(), cause.casefold()))
 
 
 class DetectionTracker:
-    """Deduplicate cloud history and suppress startup replay for automations."""
+    """Share deduplication between REST history and live MQTT telemetry.
+
+    The first REST response establishes a baseline. Live events newer than this
+    tracker's startup can fire immediately, including before that baseline.
+    A bounded identity window permits out-of-order delivery without replays.
+    """
 
     def __init__(self) -> None:
-        self._seen_at_watermark: set[tuple[str, str, str]] = set()
+        self._seen: dict[tuple[str, str, str], datetime] = {}
         self._initialized = False
         self._watermark = datetime.now(timezone.utc)
 
     def consume(self, records: list[Any], device_id: str) -> tuple[Detection, ...]:
         candidates = [event for record in records if (event := parse_detection(record, device_id))]
-        candidates.sort(key=lambda event: event.reported_at)
+        result = self._consume(candidates, emit=self._initialized)
+        self._initialized = True
+        return result
+
+    def consume_live(self, event: Detection) -> tuple[Detection, ...]:
+        """Emit a fresh push without treating the first push as REST history."""
+        return self._consume([event], emit=True)
+
+    def _consume(self, candidates: list[Detection], *, emit: bool) -> tuple[Detection, ...]:
         now = datetime.now(timezone.utc)
         result: list[Detection] = []
-        for event in candidates:
-            if event.reported_at > now or event.reported_at < self._watermark:
+        for event in sorted(candidates, key=lambda event: event.reported_at):
+            if event.reported_at > now or event.reported_at <= self._watermark:
                 continue
-            if event.reported_at > self._watermark:
-                self._watermark = event.reported_at
-                self._seen_at_watermark.clear()
-            if event.identity in self._seen_at_watermark:
+            if event.identity in self._seen:
                 continue
-            self._seen_at_watermark.add(event.identity)
-            if self._initialized:
+            self._seen[event.identity] = event.reported_at
+            if emit:
                 result.append(event)
-        self._initialized = True
+        if len(self._seen) > 2048:
+            # Move the floor only when trimming the dedup window, so a delayed
+            # person event can follow a newer motion event. Discarded history
+            # remains below the floor and cannot replay after eviction.
+            self._watermark = sorted(self._seen.values())[-1024]
+            self._seen = {
+                identity: timestamp for identity, timestamp in self._seen.items()
+                if timestamp > self._watermark
+            }
         return tuple(result)

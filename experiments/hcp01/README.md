@@ -43,6 +43,10 @@ The loopback bridge fans out one FFmpeg process and one authenticated cloud sess
 
 This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
+## PTZ, person alerts and iCloud recording
+
+Version **0.3.0** adds the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
+
 ## Included behavior
 
 | Feature | Behavior |
@@ -51,23 +55,23 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 | Force HEVC | Optional workaround for H.265 mislabeled H.264. FFmpeg remuxes video and audio over a private loopback connection. |
 | Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
 | Recording indicator | Switch when the camera reports `recordingConfig.LEDState`. |
-| Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; requires a discovered camera handle. |
-| Motion/person detections | HA event entity from the authenticated cloud OOI feed. Startup history and duplicate events are suppressed. |
+| Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; uses the app's final cloud command envelope and discovered unit/entity binding. |
+| Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the OOI history poll as fallback. Startup history and duplicate events are suppressed. |
 | Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
 | Motion tracking | Hidden in this APK's HCP01 profile; switch starts disabled and is created only if reported. |
 | Wi-Fi / SD card | Reported signal, SD status and capacity values. Storage keeps its original value because its unit was not established. |
-| Restart | Diagnostic button, disabled by default; requires a discovered camera handle. |
+| Restart | Diagnostic button, disabled by default; uses the app's final cloud command envelope and discovered unit/entity binding. |
 | Session renewal | Stores issued tokens and its own stable login-device ID; supports reauthentication. Passwords and OTPs are not stored. |
 
 Entities depend on actual reported capabilities. Missing or invalid camera state is unavailable, rather than assumed active. A settings write is followed by a read; the UI continues to show reported device state. Cloud acceptance alone does not prove that the camera applied a setting.
 
-Controls and sensors are discovered during integration setup. If newly reported capabilities are absent, reload the integration. Runtime enum metadata may not be included by your cloud/firmware, in which case those selectors remain absent.
+Settings and sensors are added when their reported capabilities arrive, including after setup. Runtime enum metadata may not be included by your cloud/firmware, in which case those selectors remain absent. The four PTZ buttons no longer depend on a camera handle.
 
 ## Use in automations
 
 Use the **Detection** event entity and inspect its `event_type` (`motion` or `person`). The `reported_at` attribute carries the camera event time interpreted by this adapter. These are events, not latched occupancy sensors. No automatic clear timer is invented.
 
-Polling defaults to **60 seconds**, configurable from 30 to 300 seconds in the integration options. Detection latency and possible history gaps depend on the cloud feed; this does not reproduce the app's realtime push delivery. High/low stream quality is configurable.
+Shadow and fallback-history polling defaults to **60 seconds**, configurable from 30 to 300 seconds. Live detections use Qubo's TLS monitor connection independently of that interval. Actual latency and event availability depend on the camera and broker. High/low stream quality is configurable.
 
 ## Remaining app parity
 

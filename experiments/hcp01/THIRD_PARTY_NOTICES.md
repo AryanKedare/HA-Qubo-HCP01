@@ -31,3 +31,5 @@ SOFTWARE.
 Home Assistant is separately installed and is licensed under Apache-2.0. No implementation code from the unlicensed camera integration repositories reviewed during research was copied.
 
 The evidence records describe user-supplied APKs; the APKs and native binaries are not included in this bundle.
+
+Live detections also use separately installed `paho-mqtt==2.1.0`, the Eclipse Paho Python MQTT client. Its source and license notices are maintained at https://github.com/eclipse-paho/paho.mqtt.python. No Paho implementation is vendored in this bundle.

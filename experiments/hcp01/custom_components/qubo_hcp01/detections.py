@@ -1,0 +1,203 @@
+"""Authenticated live detections with REST history as a separate fallback.
+
+Only qubopy's normal TLS monitor subscriptions are used. No control topics,
+payload logging, discovery of other units, or media session data is needed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
+from datetime import datetime, timedelta, timezone
+import inspect
+import logging
+
+from qubopy import QuboClient, QuboMqttEvent, QuboMqttListener
+from qubopy.exceptions import QuboAuthError, QuboConnectionError
+
+from .state import Detection, DetectionTracker, parse_mqtt_detection
+
+_LOGGER = logging.getLogger(__name__)
+_FRESHNESS = timedelta(minutes=5)
+_RETRY_INITIAL = 5
+
+
+class QuboDetectionListener:
+    """Keep one renewable monitor connection for the selected camera units.
+
+    ``async_start`` schedules a supervised background connection and returns
+    immediately. A temporary broker failure cannot block integration setup.
+    ``on_update`` is called with an empty tuple when availability changes.
+    The owner must close this listener before closing its QuboClient.
+    """
+
+    def __init__(
+        self,
+        client: QuboClient,
+        device_units: Mapping[str, str],
+        trackers: dict[str, DetectionTracker],
+        on_update: Callable[[str, tuple[Detection, ...]], None],
+        on_auth_failure: Callable[[], Awaitable[None] | None],
+    ) -> None:
+        self._client = client
+        self._device_units = {key: unit for key, unit in device_units.items() if unit}
+        self._trackers = trackers
+        self._on_update = on_update
+        self._on_auth_failure = on_auth_failure
+        self._listener: QuboMqttListener | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._closed = False
+        self._auth_failed = False
+        self._status = "not_started"
+        self._accept_after = datetime.now(timezone.utc)
+        self.last_event_status = "waiting"
+        self.events_received = 0
+
+    @property
+    def available(self) -> bool:
+        """Require SUBACK, rather than a merely open socket, for live events."""
+        return bool(
+            not self._closed
+            and not self._auth_failed
+            and self._listener is not None
+            and self._listener.subscribed
+        )
+
+    @property
+    def status(self) -> str:
+        """Return a fixed diagnostic label without cloud response details."""
+        if self._closed:
+            return "stopped"
+        if self._auth_failed:
+            return "authentication_required"
+        if self.available:
+            return "connected"
+        if self._listener is not None and self._listener.is_running:
+            return "reconnecting"
+        return self._status
+
+    async def async_start(self) -> None:
+        """Start once; setup never waits for a remote MQTT connection."""
+        if self._closed or self._task is not None:
+            return
+        if not self._device_units:
+            self._status = "no_unit"
+            return
+        self._accept_after = datetime.now(timezone.utc)
+        self._status = "connecting"
+        self._task = asyncio.create_task(self._async_run(), name="Qubo live detections")
+
+    async def async_close(self) -> None:
+        """Cancel retries and close the MQTT socket on unload, even mid-connect."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._task is not None:
+            self._task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+        self._status = "stopped"
+
+    async def _async_run(self) -> None:
+        delay = _RETRY_INITIAL
+        while not self._closed and not self._auth_failed:
+            self._status = "connecting"
+            listener = self._listener = QuboMqttListener(
+                self._client,
+                unit_uuids=sorted(set(self._device_units.values())),
+                on_auth_failure=self._async_auth_failure,
+            )
+            unsubscribe = listener.add_event_listener(self._handle_event, service="recordingControl")
+            try:
+                async with asyncio.timeout(25):
+                    # Preserve the library's verified TLS/authentication defaults.
+                    await listener.start(connect_timeout=15)
+                    if not await listener.wait_subscribed(timeout=5):
+                        raise QuboConnectionError("Monitor subscription was not acknowledged")
+                delay = _RETRY_INITIAL
+                self._status = "connected"
+                self._notify_availability()
+                previous = True
+                disconnected_at: float | None = None
+                loop = asyncio.get_running_loop()
+                while not self._closed and not self._auth_failed and listener.is_running:
+                    await asyncio.sleep(5)
+                    current = self.available
+                    if current != previous:
+                        self._notify_availability()
+                        previous = current
+                    if current:
+                        disconnected_at = None
+                    elif disconnected_at is None:
+                        disconnected_at = loop.time()
+                    elif loop.time() - disconnected_at > 60:
+                        # The library normally reconnects automatically. Replace
+                        # a socket whose new subscriptions never recover.
+                        raise QuboConnectionError("Monitor subscription did not recover")
+            except QuboAuthError:
+                await self._async_auth_failure()
+            except asyncio.CancelledError:
+                raise
+            except (ImportError, OSError, TimeoutError, QuboConnectionError, ValueError) as err:
+                self._status = "unavailable"
+                # Exception text can contain account/server details; export only
+                # its class. Polling remains usable while this connection retries.
+                _LOGGER.warning("Live Qubo detections unavailable (%s); retrying", type(err).__name__)
+                if isinstance(err, ImportError):
+                    self._status = "dependency_missing"
+                    return
+            finally:
+                unsubscribe()
+                self._listener = None
+                try:
+                    async with asyncio.timeout(10):
+                        await listener.stop()
+                except (OSError, TimeoutError):
+                    _LOGGER.warning("Timed out closing the Qubo detection connection")
+                if not self._closed:
+                    self._notify_availability()
+            if not self._closed and not self._auth_failed:
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
+
+    async def _async_auth_failure(self) -> None:
+        if self._closed or self._auth_failed:
+            return
+        self._auth_failed = True
+        self._status = "authentication_required"
+        self._notify_availability()
+        result = self._on_auth_failure()
+        if inspect.isawaitable(result):
+            await result
+
+    def _notify_availability(self) -> None:
+        for device_id in self._device_units:
+            self._on_update(device_id, ())
+
+    def _handle_event(self, event: QuboMqttEvent) -> None:
+        """Accept only new, timestamped detections from the selected unit/device."""
+        if self._closed or self._auth_failed:
+            return
+        unit = self._device_units.get(event.device_uuid)
+        if not unit or event.unit_uuid != unit or event.service != "recordingControl":
+            return
+        if event.topic.strip("/").split("/", 1)[0] != "monitor":
+            return
+        self.events_received += 1
+        detection = parse_mqtt_detection(event, event.device_uuid)
+        if detection is None:
+            self.last_event_status = "unsupported_or_missing_timestamp"
+            return
+        now = datetime.now(timezone.utc)
+        if detection.reported_at <= self._accept_after or now - detection.reported_at > _FRESHNESS:
+            self.last_event_status = "history_ignored"
+            return
+        if detection.reported_at > now:
+            self.last_event_status = "future_timestamp_ignored"
+            return
+        events = self._trackers[event.device_uuid].consume_live(detection)
+        self.last_event_status = "received" if events else "duplicate_ignored"
+        if events:
+            self._on_update(event.device_uuid, events)

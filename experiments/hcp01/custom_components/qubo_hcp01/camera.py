@@ -25,12 +25,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry, async_a
 
 class QuboCloudCamera(QuboEntity, Camera):
     _attr_name = None
-    _attr_supported_features = CameraEntityFeature.STREAM
+    _attr_supported_features = CameraEntityFeature.STREAM | CameraEntityFeature.ON_OFF
 
     def __init__(self, coordinator, device_id: str) -> None:
         Camera.__init__(self)
         QuboEntity.__init__(self, coordinator, device_id, "camera")
-        self.stream_options = {"rtsp_transport": "tcp"}
+        self.stream_options = {"rtsp_transport": "tcp", "use_wallclock_as_timestamps": True}
         self._source_lock = asyncio.Lock()
         self._last_source_refresh = float("-inf")
         self._source_task: asyncio.Task | None = None
@@ -49,12 +49,24 @@ class QuboCloudCamera(QuboEntity, Camera):
     def is_on(self) -> bool:
         return as_bool(self.camera_state.get("cameraFunction", "state")) is True
 
+    async def async_turn_on(self) -> None:
+        """Use the same confirmed privacy setting as the Qubo app."""
+        await self.coordinator.async_write(self.device_id, "cameraFunction", "state", "enable")
+
+    async def async_turn_off(self) -> None:
+        await self.coordinator.async_write(self.device_id, "cameraFunction", "state", "disable")
+        if self.stream:
+            await self.stream.stop()
+        if self._hevc_bridge:
+            await self._hevc_bridge.async_close()
+            self._hevc_bridge = None
+
     @property
     def available(self) -> bool:
         return (
             super().available
             and as_bool(self.camera_state.get("cameraFunction", "state")) is not None
-            and (self.stream is None or self.stream.available)
+            and (not self.is_on or self.stream is None or self.stream.available)
         )
 
     async def stream_source(self) -> str | None:

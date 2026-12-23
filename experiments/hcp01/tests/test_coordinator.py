@@ -68,6 +68,59 @@ async def test_poll_failure_isolated_to_one_device(co):
     assert result["other"].get("wifiSettings", "signalStrength") == -70
 
 
+async def test_live_person_does_not_turn_a_failed_shadow_read_into_success(co):
+    from custom_components.qubo_hcp01.state import Detection
+    from datetime import datetime, timezone
+
+    co.data["cam"] = CameraState(available=False)
+    co.last_update_success = False
+    co.async_update_listeners = Mock()
+    event = Detection("person", datetime.now(timezone.utc), ("cam", "now", "person_detected"))
+    co._async_detection_update("cam", (event,))
+    assert co.data["cam"].detections == (event,)
+    assert not co.data["cam"].available and not co.last_update_success
+    co.async_update_listeners.assert_called_once()
+    co._closed = True
+    co._async_detection_update("cam", ())
+    assert co.data["cam"].detections == (event,)
+
+
+async def test_history_detection_is_not_lost_when_shadow_failure_rejects_poll(co):
+    from datetime import datetime, timedelta, timezone
+
+    co.devices["cam"].refresh.side_effect = TimeoutError()
+    co.async_contexts = lambda: [("cam", "detection")]
+    co.async_update_listeners = Mock()
+    tracker = co._detection_trackers["cam"]
+    tracker._initialized = True
+    tracker._watermark = datetime.now(timezone.utc) - timedelta(minutes=1)
+    co.client.get_ooi_events = AsyncMock(return_value=[{
+        "deviceUUID": "cam", "serviceName": "recordingControl",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "eventJSON": {"stateChanged": {"record": "start", "cause": "PERSON_DETECTED"}},
+    }])
+    with pytest.raises(UpdateFailed):
+        await co._async_update_data()
+    assert co.data["cam"].detections[0].kind == "person"
+    co.async_update_listeners.assert_called_once()
+
+
+async def test_ptz_coordinator_uses_cloud_wrapper_without_a_camera_handle(co):
+    from qubopy.devices.camera import QuboCamera
+
+    co.client.send_command = AsyncMock()
+    co.devices["cam"] = QuboCamera(DeviceModelInfo(
+        uuid="cam", model="HCP01", unit_uuid="unit", entity_uuid="entity", extra_data={},
+    ), co.client)
+    await co.async_command("cam", "moveRight")
+    command = co.client.send_command.await_args.kwargs
+    assert command["device_uuid"] == "cam"
+    assert command["command"]["topic"] == "/control/unit/cam/panTiltControl"
+    assert "moveRight" in command["command"]["payload"]["devices"]["services"]["panTiltControl"]["commands"]
+    assert co.client.send_command.await_count == 1
+    co.async_request_refresh.assert_awaited_once()
+
+
 async def test_discovery_uses_same_model_normalization_as_the_flow(co):
     dev = QuboDevice(DeviceModelInfo(uuid="cam", model=" HCP01 "), co.client)
     co.client.get_all_devices = AsyncMock(return_value=[dev])

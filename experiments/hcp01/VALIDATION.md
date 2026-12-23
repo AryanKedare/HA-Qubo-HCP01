@@ -15,7 +15,7 @@ No Qubo account/camera was contacted by these tests. The browser preview is vide
 
 ## Home Assistant integration suite
 
-Final suite: **100 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
+Final suite: **141 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.
 
@@ -26,19 +26,22 @@ The test environment also used the release's Stream requirements: PyAV 19.0.2, N
 - Passwords/OTPs are not written into config entries; renewed tokens are persisted only when changed.
 - Native-correlated privacy and generic-setting PUT paths/bodies, and the directional PTZ envelope.
 - Missing values stay unknown, empty/malformed shadows remain unavailable, and a failed camera does not invalidate another camera's successful read.
-- Runtime enum gating, privacy inversion, reported-state confirmation and bounded command allowlists.
-- Event format, device filtering, stopped-recording exclusion, startup replay suppression and deduplication.
+- Runtime enum gating, late capability discovery without reload, privacy inversion, reported-state confirmation and bounded command allowlists.
+- Event format, live MQTT retry/cancellation, device/unit filtering, stopped-recording exclusion, startup replay suppression, cross-transport deduplication and delivery while shadow reads fail.
 - HA Camera initialization, stream-generated stills, cached-idle source refresh, failure renewal throttling and removal cleanup.
 - Paired stream identity selection is restricted to one unambiguous discovered app identity in the camera's own unit.
 - Real coordinator construction/shutdown; mocked cloud session teardown and HA shared-session ownership.
-- PR #6 codec-option ordering, loopback MPEG-TS delivery, rejected extra consumers, stalled-process termination and exact cloud-lease release.
+- Camera on/off delegates to privacy, stops its media consumer and keeps a disabled camera controllable.
+- Notification blueprint and input substitution validated with HA's actual blueprint and Event received trigger schemas. Phone delivery requires user setup and was not exercised.
+- The merged existing qubo_doorbell suite passed 31 separate tests; both merge workflows also passed on GitHub.
+- PR #6 codec-option ordering, loopback MPEG-TS delivery, shared concurrent consumers, bounded queues and serialized producer restarts, stalled-process termination and exact cloud-lease release.
 - Installer initial install, upgrade backup, malformed source/domain rejection, failed-activation rollback, symlink rejection and Git archive layout.
 
 ## Not checked
 
 No Qubo account, SMS, device, cloud API, emulator or live media stream was contacted. Network boundaries use synthetic responses. Tests do not establish current-cloud acceptance, firmware support, camera acknowledgements, codecs, concurrent players, event latency or full app parity.
 
-The local macOS host lacks the optional native TurboJPEG accelerator. Camera imports can log a fallback message; no image-decoding or performance claim is made. The suite reports one upstream aiohttp inheritance deprecation warning.
+The local macOS host lacks the optional native TurboJPEG accelerator. Camera imports can log a fallback message; no image-decoding or performance claim is made. The suite reports one upstream aiohttp inheritance deprecation warning. The MQTT runtime uses paho-mqtt 2.1.0, matching HA's MQTT dependency.
 
 ## Reproduce
 

@@ -57,7 +57,7 @@ Use `--ffmpeg /path/to/ffmpeg` for a custom binary. The interactive menu also ac
 
 If you have more than one camera, put `--camera 1` (or its exact name) before the command: `python standalone/probe.py --camera 1 status`.
 
-The state/command code is loaded from the same four HA-independent protocol files used by the integration. No Home Assistant module is imported. Keep the `standalone` and `custom_components` folders beside each other.
+The state/command code is loaded from the same five HA-independent protocol files used by the integration. No Home Assistant module is imported. Keep the `standalone` and `custom_components` folders beside each other.
 
 ## Saved session and feedback
 

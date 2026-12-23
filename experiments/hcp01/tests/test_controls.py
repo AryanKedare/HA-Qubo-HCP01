@@ -75,9 +75,10 @@ async def test_no_selector_is_created_from_a_value_alone():
     co = SimpleNamespace(
         data={"cam": CameraState({("videoRotation", "rotation"): Attribute("0")})},
         devices={"cam": camera(None)},
+        async_add_listener=Mock(return_value=Mock()),
     )
     added = []
-    await setup_selects(None, SimpleNamespace(runtime_data=co), lambda entities: added.extend(entities))
+    await setup_selects(None, SimpleNamespace(runtime_data=co, async_on_unload=Mock()), lambda entities: added.extend(entities))
     assert added == []
 
 

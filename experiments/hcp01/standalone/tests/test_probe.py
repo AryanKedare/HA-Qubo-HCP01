@@ -109,15 +109,24 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         )
         device.refresh.assert_awaited_once()
 
-    async def test_ptz_checks_privacy_and_uses_actual_handle(self):
+    async def test_ptz_checks_privacy_and_uses_cloud_topic_without_handle(self):
         device = camera("disable")
         with self.assertRaises(probe.ProbeError):
             await probe.move_camera(device, "left")
         device.send_service_command.assert_not_awaited()
         device = camera("enable")
+        device.info.extra_data = {}
+        device.client = SimpleNamespace(send_command=AsyncMock())
         with redirect_stdout(io.StringIO()):
             await probe.move_camera(device, "right")
-        device.send_service_command.assert_awaited_once_with("panTiltControl", "moveRight", handle_name="test-handle")
+        device.client.send_command.assert_awaited_once_with(
+            unit_uuid="unit", entity_uuid="entity", device_uuid="camera-uuid",
+            command={"payload": {"devices": {
+                "deviceUUID": "camera-uuid", "services": {"panTiltControl": {
+                    "commands": {"moveRight": {"instanceId": 0, "parameters": {}}}
+                }}
+            }}, "topic": "/control/unit/camera-uuid/panTiltControl"},
+        )
 
     async def test_preview_error_still_requests_cloud_teardown(self):
         from qubopy.models import LiveStreamUrl
