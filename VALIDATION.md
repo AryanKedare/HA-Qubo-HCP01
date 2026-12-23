@@ -15,11 +15,18 @@ No Qubo account/camera was contacted by these tests. The browser preview is vide
 
 ## Home Assistant integration suite
 
-Final suite: **197 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22.
+Version 0.4.0 suite: **313 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22. The separately installed relay dependency is go2rtc-client 0.4.0.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.
 
 ## Checked
+
+- Current dashboard generic four-field `/shadow/attribute` writes, dedicated privacy three-field writes, exact tracking/LED/alarm dialects, mutually exclusive Person/Motion modes, cloud reboot without a handle, and the Wi-Fi SSID field.
+- Migration of integration-disabled tracking/restart entities without changing user-disabled entities. Control failures retain fixed error classes and HTTP status, with no response body in diagnostics.
+- Local storage ownership, inode/symlink/hardlink/path guards, corrupt-index refusal, interrupted-save recovery, disk/file/count limits and five-day cleanup restricted to registered files (40 storage tests).
+- Installer completeness checks reject packages missing the video constants, library, recorder or relay modules before touching the previous installation.
+- Clip lifecycle, detection single-flight, per-camera switches, manual recording, privacy gates, cancellation/failed-output cleanup and authenticated media references. Real synthetic H.264 and HEVC MPEG-TS streams are copied by FFmpeg into playable MP4 files with AAC audio; no video encoder is used by the recorder.
+- Optional relay URL/name validation, one selected camera, HA microphone capability gating, offer/answer/ICE ordering, bounded sessions/timeouts, shared HTTP-session ownership and cleanup (44 controller tests plus camera/options tests). Cloud/HLS camera classes do not declare native WebRTC.
 
 - Actual HA config-flow, config-entry, coordinator, camera and event APIs import and operate at their tested boundaries.
 - Email/password and phone/SMS OTP flows, profile selection, session finalization, same-account reauth, duplicate accounts and camera selection.
@@ -48,9 +55,13 @@ The test environment also used the release's Stream requirements: PyAV 19.0.2, N
 
 No Qubo account, SMS, device, cloud API, emulator or live media stream was contacted. Network boundaries use synthetic responses. Tests do not establish current-cloud acceptance, firmware support, camera acknowledgements, codecs, concurrent players, event latency or full app parity.
 
+The owner separately reports working HA live viewing and person/motion events. This report does not validate the new 0.4.0 control requests or local saves on their camera. The HCP01 speaker backend, actual microphone audio and HA OS relay installation were not tested. Optional relay signalling is not end-to-end HCP01 talkback.
+
 No Raspberry Pi hardware encoder is present on the macOS test host or GitHub runner. The Pi 4 V4L2 encoder, live picture quality, CPU improvement and Apple Home/HKSV playback remain unverified on hardware. Enabling the option runs its actual encode/decode test inside the user's HA Core container. HEVC decoding and scaling are still performed by FFmpeg and may use substantial CPU.
 
 The local macOS host lacks the optional native TurboJPEG accelerator. Camera imports can log a fallback message; no image-decoding or performance claim is made. The suite reports one upstream aiohttp inheritance deprecation warning. The MQTT runtime uses paho-mqtt 2.1.0, matching HA's MQTT dependency.
+
+The imageio-ffmpeg 0.6.0 Linux static executable (FFmpeg 7.0.2) crashed with SIGSEGV in both new HTTP-to-MP4 recording checks on the GitHub runner. Linux CI explicitly installs Ubuntu's FFmpeg and selects it with `QUBO_TEST_FFMPEG=/usr/bin/ffmpeg` for those full round trips; neither codec test is skipped. The macOS checks use imageio's executable. Production always uses HA's configured FFmpeg, with failed subprocess cleanup tested separately.
 
 ## Reproduce
 

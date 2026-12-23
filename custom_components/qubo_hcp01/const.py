@@ -20,6 +20,14 @@ CONF_DEVICE_IDS: Final = "device_ids"
 CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_QUALITY: Final = "quality"
 CONF_FORCE_HEVC: Final = "force_hevc"
+CONF_RECORD_DETECTIONS: Final = "record_detections"
+CONF_RECORD_DISABLED: Final = "recording_disabled_devices"
+CONF_CLIP_DURATION: Final = "clip_duration"
+DEFAULT_CLIP_DURATION: Final = 30
+CONF_RELAY_URL: Final = "relay_url"
+CONF_RELAY_STREAM: Final = "relay_stream"
+CONF_RELAY_CAMERA: Final = "relay_camera"
+CONF_RELAY_MICROPHONE: Final = "relay_microphone"
 
 DEFAULT_POLL_INTERVAL: Final = 60
 MIN_POLL_INTERVAL: Final = 30

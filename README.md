@@ -1,6 +1,6 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The standalone tool has a user-reported successful run; the HA integration and the HEVC workaround still need per-feature hardware verification.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The owner reports working Home Assistant viewing and person/motion events. New controls and recording behavior still require per-feature camera verification. Version **0.4.0** is tested against Home Assistant **2026.12.3**.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
@@ -27,7 +27,7 @@ For manual installation:
 4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
 5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
 
-Home Assistant manages `qubopy==0.3.6`, `paho-mqtt>=2.1.0` and the FFmpeg/Stream integration dependencies. No separate MQTT broker is required.
+Home Assistant manages `qubopy==0.3.6`, `paho-mqtt>=2.1.0`, `go2rtc-client>=0.4.0` and the FFmpeg/Stream/Media source dependencies. No separate MQTT broker is required. The optional relay client does not install a camera speaker backend.
 
 Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
 
@@ -45,9 +45,9 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
-Version **0.3.3** adds monitor-routing diagnostics and a notification action that can be tested without an incoming detection. This improves investigation of missing events; it does not claim that every camera firmware event format is already supported.
+Version **0.4.0** corrects the dashboard's device-setting request format, adds Person/Motion detection and Intruder alarm switches, enables supported Motion tracking and Restart controls, and shows the camera's Wi-Fi name. New detection clips save locally by default for **30 seconds**, with configurable duration and a per-camera switch. Record clip and Capture snapshot buttons save to HA's authenticated Media browser. Integration-owned clips and snapshots expire after **five days**; cleanup runs at startup and hourly. See [local recording setup](FEATURES.md#local-clips-and-snapshots).
 
-Version **0.3.5** adds efficient software H.264 output and specific encoder failure diagnostics. Version **0.3.4** tolerates small future clock offsets in live detections and adds optional Pi 4 hardware H.264 output. Version 0.3.3 added monitor routing diagnostics and a manual notification test. Version **0.3.2** updates installer, blueprint and metadata links for `HA-Qubo-HCP01`. Version 0.3.1 fixed installation and CI for the repository root layout. The 0.3.0 feature update added the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
+Version **0.3.5** added efficient software H.264 output and specific encoder failure diagnostics. Version **0.3.4** added bounded clock-offset tolerance for live detections. Follow the [feature setup guide](FEATURES.md) for controls, alerts, Apple HomeKit Secure Video and the optional relay adapter. With only HA OS installed, HCP01 microphone talkback remains incomplete: a verified speaker backend is still required. Qubo's stored-video browser is not implemented.
 
 ## Included behavior
 
@@ -61,9 +61,13 @@ Version **0.3.5** adds efficient software H.264 output and specific encoder fail
 | Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; uses the app's final cloud command envelope and discovered unit/entity binding. |
 | Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the OOI history poll as fallback. Startup history and duplicate events are suppressed. |
 | Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
-| Motion tracking | Hidden in this APK's HCP01 profile; switch starts disabled and is created only if reported. |
-| Wi-Fi / SD card | Reported signal, SD status and capacity values. Storage keeps its original value because its unit was not established. |
-| Restart | Diagnostic button, disabled by default; requires a discovered camera handle. |
+| Person/Motion settings | Mutually exclusive camera trigger switches using the app's single reported mode; separate from HA notifications and local recording. |
+| Motion tracking | Enabled by default when reported; writes the app's `true`/`false` values. Upgrades enable entities hidden by the integration, preserving user-disabled entities. |
+| Intruder alarm | Reported `enable`/`disable` response setting. This arms the camera response; it does not sound the siren immediately. |
+| Wi-Fi / SD card | Reported Wi-Fi name, signal, SD status and capacity values. Storage keeps its original value because its unit was not established. |
+| Restart | Enabled diagnostic button using the cloud command and complete discovered binding; no camera handle required. |
+| Record / Capture | Bounded local clip and snapshot buttons, plus automatic person/motion clips. Five-day expiry applies to both. |
+| Optional microphone adapter | Native HA WebRTC signalling to one configured go2rtc source. Requires an independently working speaker backchannel; does not complete HCP01 talkback by itself. |
 | Session renewal | Stores issued tokens and its own stable login-device ID; supports reauthentication. Passwords and OTPs are not stored. |
 
 Entities depend on actual reported capabilities. Missing or invalid camera state is unavailable, rather than assumed active. A settings write is followed by a read; the UI continues to show reported device state. Cloud acceptance alone does not prove that the camera applied a setting.
@@ -78,7 +82,7 @@ Shadow and fallback-history polling defaults to **60 seconds**, configurable fro
 
 ## Remaining app parity
 
-Two-way talk, recorded-video browsing/downloads, siren/lullabies/text-to-speech, detection zones, detailed AI configuration, preset tours, account mode management, commissioning and Wi-Fi changes, firmware updates, subscriptions, SD formatting and device removal are not implemented. See the [investigation and checklist](INVESTIGATION.md) for evidence and outstanding questions.
+End-to-end HCP01 talkback, Qubo cloud/SD recording browsing/downloads, immediate siren/lullabies/text-to-speech, detection zones, detailed AI configuration, preset tours, account mode management, commissioning and Wi-Fi changes, firmware updates, subscriptions, SD formatting and device removal remain incomplete. See the [investigation and checklist](INVESTIGATION.md) for evidence and outstanding questions.
 
 The **ONVIF Info** row in the APK does not establish that your HCP01 exposes an ONVIF/RTSP server. Local P2P behavior was not reconstructed. Cloud operation was your selected connection approach.
 

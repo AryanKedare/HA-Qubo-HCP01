@@ -85,7 +85,7 @@ fi
 [ -d "$SOURCE" ] && [ ! -L "$SOURCE" ] || die "HCP01 integration source is missing."
 find "$SOURCE" -type l > "$WORK_DIR/links"
 [ ! -s "$WORK_DIR/links" ] || die "Integration source contains links."
-for file in manifest.json __init__.py config_flow.py const.py auth.py api.py camera.py coordinator.py detections.py ptz.py media.py state.py stream_identity.py entity.py switch.py select.py button.py sensor.py event.py diagnostics.py strings.json translations/en.json; do
+for file in manifest.json __init__.py config_flow.py const.py video_constants.py auth.py api.py camera.py coordinator.py detections.py ptz.py media.py media_library.py recordings.py relay.py state.py stream_identity.py entity.py switch.py select.py button.py sensor.py event.py diagnostics.py strings.json translations/en.json; do
   [ -s "$SOURCE/$file" ] || die "Integration source is incomplete: $file"
 done
 grep -q '"domain"[[:space:]]*:[[:space:]]*"qubo_hcp01"' "$SOURCE/manifest.json" || die "Unexpected integration domain."

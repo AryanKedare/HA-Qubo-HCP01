@@ -211,6 +211,7 @@ class HevcBridge:
         *,
         stall_timeout: float = 15,
         h264_output: str = "original",
+        force_hevc: bool = True,
     ) -> None:
         self.binary = binary
         self.get_source = get_source
@@ -219,6 +220,7 @@ class HevcBridge:
         if h264_output not in VIDEO_OUTPUTS:
             raise ValueError("Unsupported video output")
         self.h264_output = h264_output
+        self.force_hevc = force_hevc
         self._path = f"/{secrets.token_urlsafe(32)}/stream.ts"
         self._server: asyncio.Server | None = None
         self._clients: set[asyncio.Task] = set()
@@ -343,7 +345,7 @@ class HevcBridge:
             if not source:
                 self._broadcast("503 Service Unavailable")
                 return
-            argv = ffmpeg_arguments(self.binary, str(source), h264_output=self.h264_output)
+            argv = ffmpeg_arguments(self.binary, str(source), force_hevc=self.force_hevc, h264_output=self.h264_output)
             process = await asyncio.create_subprocess_exec(
                 *argv,
                 stdin=asyncio.subprocess.DEVNULL,

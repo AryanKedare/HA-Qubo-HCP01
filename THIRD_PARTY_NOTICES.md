@@ -33,3 +33,7 @@ Home Assistant is separately installed and is licensed under Apache-2.0. No impl
 The evidence records describe user-supplied APKs; the APKs and native binaries are not included in this bundle.
 
 Live detections also use separately installed `paho-mqtt==2.1.0`, the Eclipse Paho Python MQTT client. Its source and license notices are maintained at https://github.com/eclipse-paho/paho.mqtt.python. No Paho implementation is vendored in this bundle.
+
+The optional relay adapter uses separately installed `go2rtc-client>=0.4.0`, tested at 0.4.0 and licensed under Apache-2.0. Source and license: https://github.com/home-assistant-libs/python-go2rtc-client/tree/0.4.0. The minimum-version requirement lets Home Assistant select its compatible core dependency. No client implementation is vendored. A separately managed go2rtc server is optional and is not included in this integration.
+
+The `ayushpsc/qubo-local-console` repository was consulted for its documented relay boundary. Its implementation was not copied or redistributed; it does not establish a working HCP01 backchannel on HA OS.

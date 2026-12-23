@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import replace
 from datetime import timedelta
 import logging
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -19,7 +20,8 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .auth import async_persist_tokens
-from .api import async_write_attribute
+from .api import async_reboot_camera, async_write_attribute
+from .recordings import QuboMediaRecorder
 from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, DOMAIN
 from .detections import QuboDetectionListener
 from .ptz import PTZ_COMMANDS, async_send_ptz, ptz_available
@@ -50,6 +52,8 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self.events_available: dict[str, bool] = {}
         self.event_history_status: dict[str, str] = {}
         self.video_preflight: dict | None = None
+        self.last_control_error: dict | None = None
+        self.media = QuboMediaRecorder(hass, self, entry)
         self.detection_listener: QuboDetectionListener | None = None
         self._closed = False
 
@@ -90,6 +94,8 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             return
         self.data[device_id] = replace(self.data[device_id], detections=events)
         self.async_update_listeners()
+        if events and (media := getattr(self, "media", None)) is not None:
+            media.on_detections(device_id, events)
         try:
             async_persist_tokens(self.hass, self.entry, self.client.auth)
         except QuboAuthError:
@@ -152,13 +158,24 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             try:
                 async with asyncio.timeout(30):
                     await async_write_attribute(self.client, self.devices[device_id], service, attribute, value)
+                    self.last_control_error = None
             except QuboAuthError as err:
+                self.last_control_error = {"operation": "attribute", "service": service, "attribute": attribute, "error": "authentication_required"}
                 self.entry.async_start_reauth(self.hass)
-                raise HomeAssistantError("Qubo sign-in is required") from err
+                raise HomeAssistantError("Qubo sign-in is required") from None
             except (QuboError, TimeoutError) as err:
-                raise HomeAssistantError("Qubo rejected the setting or did not respond") from err
+                match = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
+                status = int(match[1]) if match else None
+                self.last_control_error = {"operation": "attribute", "service": service, "attribute": attribute, "error": type(err).__name__, "http_status": status}
+                suffix = f" (HTTP {status})" if status is not None else ""
+                raise HomeAssistantError(f"Qubo rejected the setting or did not respond{suffix}") from None
             finally:
                 async_persist_tokens(self.hass, self.entry, self.client.auth)
+        if service == "cameraFunction" and attribute == "state" and value == "disable":
+            media = getattr(self, "media", None)
+            camera = media.cameras.get(device_id) if media is not None else None
+            if camera is not None:
+                await camera.async_stop_media()
         await self.async_request_refresh()
 
     async def async_command(self, device_id: str, command: str) -> None:
@@ -169,24 +186,28 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             if not ptz_available(device, self.data[device_id]):
                 raise HomeAssistantError("Confirm the camera is available with privacy mode off and its cloud binding is complete before moving it")
         elif command == "reboot":
-            service = "deviceReboot"
+            if not device.unit_id or not device.entity_id or not device.device_id:
+                raise HomeAssistantError("Cloud discovery did not provide the camera binding")
         else:
             raise HomeAssistantError("Unsupported camera command")
-        handle = device.info.extra_data.get("handleName")
-        if not is_ptz and (not isinstance(handle, str) or not handle):
-            raise HomeAssistantError("Cloud discovery did not provide the camera handleName")
         async with self._locks[device_id]:
             try:
                 async with asyncio.timeout(30):
                     if is_ptz:
                         await async_send_ptz(self.client, device, command)
                     else:
-                        await device.send_service_command(service, command, handle_name=handle)
+                        await async_reboot_camera(self.client, device)
+                    self.last_control_error = None
             except QuboAuthError as err:
+                self.last_control_error = {"operation": "command", "command": command, "error": "authentication_required"}
                 self.entry.async_start_reauth(self.hass)
-                raise HomeAssistantError("Qubo sign-in is required") from err
+                raise HomeAssistantError("Qubo sign-in is required") from None
             except (QuboError, TimeoutError) as err:
-                raise HomeAssistantError("Qubo rejected the command or did not respond") from err
+                match = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
+                status = int(match[1]) if match else None
+                self.last_control_error = {"operation": "command", "command": command, "error": type(err).__name__, "http_status": status}
+                suffix = f" (HTTP {status})" if status is not None else ""
+                raise HomeAssistantError(f"Qubo rejected the command or did not respond{suffix}") from None
             finally:
                 async_persist_tokens(self.hass, self.entry, self.client.auth)
         await self.async_request_refresh()
@@ -245,6 +266,8 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self._closed = True
         if listener := getattr(self, "detection_listener", None):
             await listener.async_close()
+        if media := getattr(self, "media", None):
+            await media.async_close()
         try:
             async with asyncio.timeout(10):
                 for key, sessions in self._stream_sessions.items():

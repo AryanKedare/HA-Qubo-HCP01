@@ -1,6 +1,6 @@
-# PTZ, person alerts and iCloud recording
+# Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.3.5**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.0**, tested against HA **2026.12.3**.
 
 ## Pan and tilt
 
@@ -10,11 +10,29 @@ The buttons no longer depend on a discovered camera handle. They use the app's f
 
 ## Motion tracking
 
-The Motion tracking entity starts disabled. When the camera reports the setting, enable the entity in **Settings → Devices & services → Entities** (include disabled entities in the filter), then turn on the switch if you want the camera to follow movement. Motor tracking is not required for detection notifications.
+Motion tracking is enabled when the camera reports its setting. Upgrading clears the integration's old disabled default for this entity and Restart camera; entities you disabled yourself stay disabled. Turn on Motion tracking if you want the camera to follow movement. Tracking is separate from person/motion event delivery.
+
+## Detection settings, alarm and restart
+
+Person detection and Motion detection control the camera's single recording-trigger mode. Turning one on selects that mode and turns the other off when confirmed by the camera. Turning off an active mode selects `NoRecording`; turning off an already-off mode leaves the active mode unchanged. These controls appear when `recordingConfig.triggerEventType` is reported, even if the vendor omits its enum metadata.
+
+Intruder alarm arms/disarms the camera's reported response setting; it does not immediately sound the siren. Restart camera sends the app's cloud reboot command without requiring a camera handle. Recording indicator and privacy retain their separate meanings. Wi-Fi name reads the camera's reported SSID; Wi-Fi credentials are never included in diagnostics.
+
+Version 0.4.0 changes generic settings to the current dashboard's flat `/shadow/attribute` request and explicit setting values. After each write the UI continues to show reported camera state. If a setting is rejected, diagnostics include `last_control_error` with the operation, error class and HTTP status when available, without the response body. [Request evidence](evidence/app-controls-0.4.0.md) distinguishes the current caller from the older helper.
+
+## Local clips and snapshots
+
+New person/motion events automatically start a **30-second** clip by default. Change the length from **10–120 seconds** in Qubo's integration options, or turn off **Save detection clips** for an individual camera. Record clip saves a manual clip of the configured length. Capture snapshot saves an image. The camera must be available with privacy off. Recording and notification delivery are independent.
+
+Open **Media → My media → qubo_hcp01** to browse the saved files. HA may label My media using your configured media folder name. Entry and camera subfolders use opaque identifiers, and filenames include UTC time. Last saved clip and Last saved snapshot sensors expose the corresponding `media_content_id` for automations. Media stays behind HA's authenticated media service; nothing is placed in `/config/www`.
+
+Clips copy the video from the existing shared producer and encode audio to AAC. Recording does not open a second cloud lease or video encoder. The selected video-output mode still determines whether the shared producer itself encodes H.264. HEVC clips need an HEVC-capable player. Recording starts after detection delivery and stream startup; there is no prebuffer. Further events during an active clip do not extend it or create overlapping clips.
+
+Clips and snapshots **older than five days** are removed at startup and by hourly cleanup. This applies only to files registered in this integration's private media library. Other HA media and backups are untouched. Files remain on disk while HA is stopped and are pruned on the next startup. Clips are bounded to 256 MiB; storage must retain at least 256 MiB free, with additional file-count limits. A full or invalid library stops new saves and exposes a fixed Local media status rather than deleting unrelated files. Local storage is under the configured HA media directory, normally `/media/qubo_hcp01` on HA OS.
 
 ## Person notifications
 
-Enable person detection for the camera in the Qubo app. The integration now opens an authenticated TLS connection to Qubo's monitor broker for live `recordingControl/stateChanged` events. It uses the existing Qubo account and a separate randomized MQTT client identifier. Home Assistant's local MQTT integration is not required.
+Enable Person detection for the camera in HA or the Qubo app. The integration opens an authenticated TLS connection to Qubo's monitor broker for live `recordingControl/stateChanged` events. It uses the existing Qubo account and a separate randomized MQTT client identifier. Home Assistant's local MQTT integration is not required.
 
 Import [the person notification blueprint](https://github.com/AryanKedare/HA-Qubo-HCP01/blob/master/blueprints/automation/qubo_hcp01/person_notification.yaml) at **Settings → Automations & scenes → Blueprints → Import blueprint**. Create an automation from it, choose the camera's **Detection** entity and your Home Assistant mobile app device, then save. The default alert cooldown is 30 seconds. After saving, use **Run actions** to test phone delivery. This test does not require the Detection entity to have received an event. Allow notifications for the Home Assistant app on your phone. The blueprint requires Home Assistant 2026.12.3 or newer.
 
@@ -60,6 +78,12 @@ Apple's hub manages classification, recording and iCloud upload. This integratio
 
 ## Talkback and Qubo recording playback
 
-Live microphone talkback remains unsupported. The APK contains a separate authenticated audio-call setup/teardown path, but opening that session alone does not transmit microphone audio. The cloud RTSPS view and HEVC relay currently carry audio from the camera only. HA's two-way-audio capability is therefore not advertised. [A follow-up trace](evidence/audio-publisher-2026-12-23.md) found the native PCM/AAC publisher, but the complete audio session contract and HA microphone path remain unfinished.
+**HCP01 talkback is not complete with HA OS alone.** The APK has separate audio-call setup/teardown and PCM/AAC publication paths. The current cloud viewing bridge receives camera audio and cannot deliver microphone audio to its speaker. [Publisher evidence](evidence/audio-publisher-2026-12-23.md) records the remaining session-contract questions.
 
-The APK's normal recording metadata and playback request paths have also been identified, but timestamp formats and the complete playback contract remain unverified. Qubo's stored-video browser and downloads are not implemented. See [the feature evidence](evidence/features-2026-12-23.md) for what was established and what remains open.
+An optional native HA microphone adapter is included for an **existing, independently verified go2rtc speaker/backchannel source**. This only supplies HA-to-relay signalling. Installing go2rtc does not supply an HCP01 speaker backend, and the integration does not install or run the supplied reference project's companion. No reference-project implementation was copied.
+
+If you already have such a source, enter the relay's root HTTP(S) URL, registered stream name and one selected camera in Qubo's options. The API must be reachable from HA Core; credential-bearing URLs are rejected and API authentication is not configured by this version. Use a trusted private-network endpoint. The setup checks server/name availability, not speaker compatibility. Enable the microphone option only after the source's return audio works independently. Leave the URL empty for the default cloud/HLS camera. Relay mode replaces the selected camera's frontend viewer with WebRTC; an unavailable relay has no automatic HLS fallback. Cloud viewing remains the default for other cameras.
+
+Enable HA's **Settings → System → Labs → Two-way audio** preview for the native microphone button. Browser microphone access requires trusted HTTPS. Current HA Companion apps also support their documented local-HTTP exceptions. See HA's [two-way audio guide](https://www.home-assistant.io/integrations/camera/#two-way-audio) and [camera entity API](https://contributors.home-assistant.io/core/entities/camera/#two-way-audio). Relay sessions close on privacy actions and entity/entry unload; the HA-owned HTTP session remains open.
+
+The APK's normal recording metadata and playback request paths have been identified, but their complete playback contract remains unverified. Qubo cloud/SD recording browsing and downloads are not implemented. HA's new local clips above are separate from those recordings. See [the feature evidence](evidence/features-2026-12-23.md).
