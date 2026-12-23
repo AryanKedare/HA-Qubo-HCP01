@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import certifi
 
-from .const import CONF_H264_OUTPUT, CONF_HARDWARE_H264, VIDEO_OUTPUTS
+from .video_constants import CONF_H264_OUTPUT, CONF_HARDWARE_H264, VIDEO_OUTPUTS
 
 _LOGGER = logging.getLogger(__name__)
 
