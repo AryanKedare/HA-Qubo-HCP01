@@ -59,7 +59,7 @@ Version **0.3.5** added efficient software H.264 output and specific encoder fai
 | Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
 | Recording indicator | Switch when the camera reports `recordingConfig.LEDState`. |
 | Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; uses the app's final cloud command envelope and discovered unit/entity binding. |
-| Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the OOI history poll as fallback. Startup history and duplicate events are suppressed. |
+| Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the OOI history poll as fallback. Startup history and duplicate events are suppressed. The person-alert blueprint supports a primary phone and multiple additional phones. |
 | Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
 | Person/Motion settings | Mutually exclusive camera trigger switches using the app's single reported mode; separate from HA notifications and local recording. |
 | Motion tracking | Enabled by default when reported; writes the app's `true`/`false` values. Upgrades enable entities hidden by the integration, preserving user-disabled entities. |
