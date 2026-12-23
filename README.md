@@ -1,254 +1,92 @@
-# Qubo Doorbell for Home Assistant (unofficial)
+# Qubo HCP01 for Home Assistant
 
-## HCP01 Cam 360 APK reconstruction beta
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The standalone tool has a user-reported successful run; the HA integration and the HEVC workaround still need per-feature hardware verification.
 
-The HCP01 component and its phone/email setup, controls, tests and static protocol findings are available in [experiments/hcp01](experiments/hcp01/README.md). It is API-tested against Home Assistant 2026.12.3 and still needs an HCP01 account/device test. Use the [HCP01 installer](install-hcp01.sh) or that component's manual installation steps.
+**Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
-A custom Home Assistant integration for **Qubo video doorbells** (Hero Electronix), built on the
-[qubopy](https://github.com/selvakk2k/qubopy) library. It gives you a real-time **doorbell ring**
-sensor, **motion** events, and the **visitor snapshot** that Qubo uploads when someone rings.
-It also exposes an on-demand **live camera** on the same device.
+## Install
 
-> **Unofficial.** Not affiliated with or endorsed by Qubo / Hero Electronix. It uses Qubo's cloud
-> (REST + MQTT) via qubopy, so it can break if Qubo changes their service.
+The HCP01 source is under `experiments/hcp01`; the terminal installer below installs this component.
 
-## Tested on
-
-| Device | Model | Status |
-|---|---|---|
-| Qubo Video Doorbell Pro | HCD04C | ✅ ring, snapshot, motion photo & clip, events; live camera prototype verified on HA 2026.11.3 |
-
-Other Qubo cameras/doorbells (HCD01, HCP, HCO series) may work; live video on HCP01 still needs a Home Assistant hardware test.
-
-## Requirements
-
-- A Qubo account that signs in with **email + password**. The Home Assistant config flow
-  currently supports email login only. Newer qubopy supports phone/OTP with refresh tokens,
-  but that flow is not yet exposed by this integration.
-- Home Assistant Core 2026.12 or newer for native HomeKit Secure Video (basic HA camera features were developed against 2026.11.3).
-
-## Installation
-
-### Automatic installation (Home Assistant Terminal & SSH)
-
-The repository is public, so no GitHub token is required. In the **Terminal & SSH** add-on, run:
+In Home Assistant's **Terminal & SSH** add-on, download and run the HCP01 installer:
 
 ```sh
-curl -fsSLo /config/install-qubo.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/main/install.sh
-sh /config/install-qubo.sh
+curl -fsSLo /config/install-qubo-hcp01.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/codex/hcp01-apk-reconstruction/install-hcp01.sh
+sh /config/install-qubo-hcp01.sh
 ```
 
-The installer validates the downloaded integration, backs up an existing
-`custom_components/qubo_doorbell` folder into `/config/qubo_doorbell_backups/`,
-and replaces only the integration files. It does not restart Home Assistant;
-**restart Home Assistant from Settings > System** to load the updated Python code.
-Re-run the same commands to update to the latest `main`.
+The installer stages the integration and backs up an existing folder under `/config/qubo_hcp01_backups/`. Restart Home Assistant after installation, then add **Qubo HCP01** in **Settings → Devices & services**. Re-run the same commands to update.
 
-On Home Assistant Container or Core, where `/config` may not be the host path,
-use `sh install.sh /absolute/path/to/ha/config`. The script requires
-`curl` or `wget`, `tar`, and standard POSIX shell utilities. You can
-[review the script](install.sh) before executing it.
+For Container/Core with a different config mount, pass its absolute path: `sh install-qubo-hcp01.sh /path/to/ha/config`. To install from a reviewed local checkout, set `QUBO_SOURCE_DIR=/path/to/Qubo-Camera`. `QUBO_REF` can select an explicit Git ref; it defaults to this feature branch.
 
-### HACS (custom repository)
+For manual installation:
 
-1. HACS → ⋮ → **Custom repositories** → add `https://github.com/AryanKedare/Qubo-Camera`, type **Integration**.
-2. Install **Qubo Doorbell**, then restart Home Assistant.
+1. Copy the `custom_components/qubo_hcp01` folder into your Home Assistant configuration directory. The resulting path should be `/config/custom_components/qubo_hcp01/manifest.json` on Home Assistant OS.
+2. Restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration → Qubo HCP01**.
+4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
+5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
 
-### Manual installation
+The Python dependency `qubopy==0.3.6` and the FFmpeg/Stream integration dependencies are managed by Home Assistant. No separate MQTT broker is required. The HCP01 component uses this installer or manual installation rather than the repository's Doorbell installer.
 
-Copy `custom_components/qubo_doorbell` into your Home Assistant
-`config/custom_components/` folder and restart.
+Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
 
-## Setup
-Settings → Devices & services → **Add integration** → **Qubo Doorbell** → enter your Qubo email and password.
-The session appears in the Qubo app under *Account → Logged-in devices* as **Home Assistant**; logging it out
-there revokes access (Home Assistant will then ask you to sign in again).
+## H.265 / HEVC video
 
-## What you get (per doorbell)
+[qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6) reports HCP01 Cam360 3MP video being labeled H.264 by the cloud relay even though its payload is H.265. This can produce audio with a blank picture. The PR was open when reviewed, and changes only the upstream CLI.
 
-| Entity | Description |
-|---|---|
-| `camera.<name>_live_stream` | On-demand cloud video, linked to the existing device; supports camera on/off |
-| `binary_sensor.<name>_ring` | Turns **on for 15 s** when the button is pressed |
-| `binary_sensor.<name>_motion` | Pulses on motion / person events (if enabled in the Qubo app) |
-| `image.<name>_last_visitor` | Photo of the most recent visitor — downloaded and stored locally (`config/qubo_doorbell/`), so it survives link expiry and restarts until the next ring replaces it |
-| `sensor.<name>_last_event` | The latest raw event (`service / event`) with parameters as attributes — handy for debugging |
-| `sensor.<name>_snapshot_history` | Number of photos kept in the snapshot history; size, limit, folder, oldest/newest as attributes |
+In **Settings → Devices & services → Qubo HCP01 → Configure**, enable **Force H.265/HEVC** for an affected camera. The default stays off. The integration applies the PR's input `-c:v hevc` and output `-copyinkf` options through HA's configured FFmpeg binary and feeds a correctly labeled MPEG-TS stream to HA. It obtains a fresh cloud session on reconnection and releases the previous lease.
 
-## Home Assistant MQTT SSL warnings
+The loopback bridge fans out one FFmpeg process and one authenticated cloud session to concurrent Home Assistant/go2rtc viewers rather than returning HTTP 409 for a second viewer. A slow viewer is disconnected instead of blocking other viewers. This does not register a new go2rtc RTSP stream name; if go2rtc reports RTSP `DESCRIBE 404`, verify its stream alias separately.
 
-**Fixed in integration 0.5.2.** Older versions pinned `qubopy[mqtt]==0.2.0`,
-which created its default SSL trust context inside the asyncio event loop. Home
-Assistant logged blocking calls to `load_default_certs` and
-`set_default_verify_paths` at `listener.start()`.
+**Apple Home / HomeKit Bridge:** HomeKit live viewing typically requires an H.264 output. Leave HomeKit's **Cameras that support native H.264 streams** option *unchecked* for this camera, so the HomeKit bridge uses its default `libx264` encoder to transcode the HEVC source. Configure this under **Settings → Devices & services → HomeKit Bridge → Configure**. Do not select `video_codec: copy` for the HEVC source. The upstream HEVC bridge still serves MPEG-TS, with repeated PAT/PMT tables to help late-joining HomeKit readers recognize the stream. The bridge also serializes producer restarts and provides a bounded startup buffer for slow local viewers. If Apple Home still stalls, inspect the HomeKit FFmpeg stderr debug logs; transcoding from HEVC to H.264 can require significant CPU. Audio is off by default in HomeKit and should be tested separately once video works.
 
-This integration now pins `qubopy[mqtt]==0.3.2`, which loads certificates in
-an executor without disabling TLS verification. Replace the integration files
-and **fully restart Home Assistant** so it installs the updated requirement.
-If the warning persists, check the installed qubopy version and share a
-redacted, fresh trace. See [issue #2](https://github.com/AryanKedare/Qubo-Camera/issues/2).
+This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
-## v0.5.6: DTS timestamp recovery / expired URL retry
+## PTZ, person alerts and iCloud recording
 
-Qubo HCP01 logs showed `No dts in 7 consecutive packets` followed by
-Wowza `404 Not Found` on retries. Home Assistant's PyAV stream worker
-rejects seven consecutive packets without decoding timestamps, and a live
-worker thread can continue retrying a signed RTSPS URL that is no longer
-valid.
+Version **0.3.0** adds the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
 
-- Enable Home Assistant's supported `use_wallclock_as_timestamps` option
-  alongside RTSP-over-TCP to give packets timestamps derived from arrival
-  time. This is a compatibility workaround and does **not** repair damaged
-  video payloads or guarantee playback.
-- When the stream worker reports a new error after the currently minted
-  source, the next Home Assistant live-view request releases the owned
-  cloud session and re-mints a fresh RTSPS URL. Also permit renewal if the
-  worker is unavailable after its startup grace period. A running, healthy
-  worker continues to be reused.
-- No changes to MQTT or Qubo credentials are needed. Avoid viewing the same
-  single-consumer cloud stream simultaneously from multiple clients.
+## Included behavior
 
-**Validation status:** Python unit tests, installation and hassfest CI
-exercise the renewal logic, but a successful HCP01 Home Assistant live
-picture still requires physical verification. Automatic unattended URL
-renewal *within* a single HLS worker is not implemented. If video still
-does not load, inspect Home Assistant stream worker logs for errors
-without posting full signed RTSPS URLs or `wowzatoken` query strings.
+| Feature | Behavior |
+| --- | --- |
+| Cloud video | Authenticated RTSP/RTSPS source; thumbnails generated from the stream. Cached idle streams obtain a fresh URL; failed streams request a replacement with throttling. |
+| Force HEVC | Optional workaround for H.265 mislabeled H.264. FFmpeg remuxes video and audio over a private loopback connection. |
+| Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
+| Recording indicator | Switch when the camera reports `recordingConfig.LEDState`. |
+| Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; uses the app's final cloud command envelope and discovered unit/entity binding. |
+| Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the OOI history poll as fallback. Startup history and duplicate events are suppressed. |
+| Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
+| Motion tracking | Hidden in this APK's HCP01 profile; switch starts disabled and is created only if reported. |
+| Wi-Fi / SD card | Reported signal, SD status and capacity values. Storage keeps its original value because its unit was not established. |
+| Restart | Diagnostic button, disabled by default; uses the app's final cloud command envelope and discovered unit/entity binding. |
+| Session renewal | Stores issued tokens and its own stable login-device ID; supports reauthentication. Passwords and OTPs are not stored. |
 
-## v0.5.5: Qubo streaming identity and non-blocking setup
+Entities depend on actual reported capabilities. Missing or invalid camera state is unavailable, rather than assumed active. A settings write is followed by a read; the UI continues to show reported device state. Cloud acceptance alone does not prove that the camera applied a setting.
 
-This release addresses the mismatch between the working `qubopy stream` command and
-Home Assistant's camera: the integration now discovers the paired `MobileApp_` identity
-from the same Qubo unit and supplies a per-camera `user_app_id` for starting and
-stopping cloud streams. If there is no unambiguous paired app, qubopy falls back
-to its own per-camera identity. The paired app record is not added as an HA entity.
+Settings and sensors are added when their reported capabilities arrive, including after setup. Runtime enum metadata may not be included by your cloud/firmware, in which case those selectors remain absent. The four PTZ buttons no longer depend on a camera handle.
 
-- Pin `qubopy[mqtt]==0.3.6` for paired-app stream handling, per-camera mount IDs
-  and upstream media-stall improvements (the HA camera does **not** yet use the
-  CLI's `--pipe` reconnect loop).
-- Set the actual Home Assistant `Camera.stream_options` dictionary to enforce TCP
-  transport. The previous `_stream_options` assignment was ignored by HA.
-- Register camera, motion and other entities **before** starting MQTT in a
-  separate supervised background task. MQTT outages should not block camera
-  setup, but ring/motion events require a working broker.
-- Bound cloud login and discovery, and retry failed initial MQTT connections.
-- Reconcile camera/stream ownership to avoid interrupting a motion capture
-  or reusing an idle expired URL.
+## Use in automations
 
-**Status:** Automated tests cover the integration's boundary behavior, but the
-updated path has not yet been validated on physical HCP01/HCD04C hardware with
-Home Assistant. Qubo's cloud is still a single-consumer source and its signed
-RTSPS URLs expire. Continuous playback, multi-viewer streaming and HKSV recording
-are not guaranteed.
+Use the **Detection** event entity and inspect its `event_type` (`motion` or `person`). The `reported_at` attribute carries the camera event time interpreted by this adapter. These are events, not latched occupancy sensors. No automatic clear timer is invented.
 
-To update, rerun the automatic installer above, restart Home Assistant fully and
-test the **HA camera** with the Qubo app and Apple Home players closed.
+Shadow and fallback-history polling defaults to **60 seconds**, configurable from 30 to 300 seconds. Live detections use Qubo's TLS monitor connection independently of that interval. Actual latency and event availability depend on the camera and broker. High/low stream quality is configurable.
 
-If the *integration entry* stays on Connecting, enable the logger below and check
-whether the failure is cloud login/discovery or MQTT. If only the *camera player*
-stays on Connecting, also check Home Assistant's `homeassistant.components.stream`
-logs; do not share signed RTSPS URLs.
+## Remaining app parity
 
-```yaml
-logger:
-  logs:
-    custom_components.qubo_doorbell: debug
-    homeassistant.components.stream: debug
-```
+Two-way talk, recorded-video browsing/downloads, siren/lullabies/text-to-speech, detection zones, detailed AI configuration, preset tours, account mode management, commissioning and Wi-Fi changes, firmware updates, subscriptions, SD formatting and device removal are not implemented. See the [investigation and checklist](INVESTIGATION.md) for evidence and outstanding questions.
 
-See [issue #3](https://github.com/AryanKedare/Qubo-Camera/issues/3).
+The **ONVIF Info** row in the APK does not establish that your HCP01 exposes an ONVIF/RTSP server. Local P2P behavior was not reconstructed. Cloud operation was your selected connection approach.
 
-## Apple Home and HomeKit Secure Video
+## Verify on your camera
 
-See **[Apple HomeKit / HKSV setup and limitations](docs/homekit-secure-video.md)**. An Apple TV 4K home hub, iCloud+, HA 2026.12+, motion sensor, and an accessory-mode HomeKit camera are required. The Qubo cloud source is **single-consumer**: two independent RTSP clients (such as HA and HKSV recording) can conflict. This repository does **not** claim tested simultaneous HA + HKSV recording or uninterrupted iCloud recording. Use an independently verified local restreamer for multiple upstream clients.
+Start with discovery and live viewing, then test privacy, indicator and directional PTZ while observing the camera. Test motion/person events with a new event after the integration has polled once. Verify the app shows the same settings after each write.
 
-## Live video
+For troubleshooting, download the integration's **diagnostics** from Home Assistant's integration menu. Its diagnostics contain model names and attribute names/availability, with no raw cloud response, account identifiers, tokens, Wi-Fi credentials or stream URLs. Share that output and the exact HA/firmware versions to close the remaining runtime gaps. Avoid sharing raw API responses or unredacted debug logs.
 
-Open the device's **Live stream** camera, or add a Picture Glance/Picture Entity
-card with **Camera view: Live**. See
-[`examples/doorbell_live_card.yaml`](examples/doorbell_live_card.yaml) for a card
-with live video and the existing device entities. Replace the example IDs with
-those on your device page; entity IDs depend on your area and device names.
+## Source and research
 
-Home Assistant opens an authenticated Qubo cloud RTSPS session using TCP and
-serves video through its built-in `stream` integration. No go2rtc add-on or
-public port forwarding is required. Opening a live card starts video; use a
-static preview and tap to open the camera if you prefer viewing only on demand.
-The preview is the **last visitor photo**, not a fresh live frame, and may be
-unavailable until the first snapshot has been saved.
+The integration source and offline tests are included. [INVESTIGATION.md](INVESTIGATION.md) distinguishes shipped-artifact observations, library behavior, design choices and unknowns. The `evidence` directory preserves the supporting records. No device, account or cloud endpoint was contacted during APK analysis or offline tests.
 
-- HomeKit may call the camera source directly; another Qubo cloud consumer can prevent this stream from opening. The existing camera intentionally avoids stealing active sessions.
-- Qubo's cloud relay permits one upstream consumer. Close live viewing in the
-  Qubo app before opening Home Assistant. This is not a guaranteed 24/7 feed.
-- Motion photos/clips are skipped while HA is starting or serving live video.
-  If a motion capture is already running, retry live viewing after it finishes.
-- Turn the camera **off**, then **on**, to stop the HA consumer and reconnect
-  with a fresh URL. HA's stream worker also stops after its normal idle timeout.
-- Cloud teardown is best effort: qubopy 0.2.0 returned `False` during the hardware
-  probe, so a server-side stop acknowledgement is not guaranteed.
-- Browser playback was verified on HCD04C / HA 2026.11.3. Audio, other models,
-  prolonged viewing, and reopening after idle/URL expiry need hardware coverage.
-
-See [validation details and remaining coverage](docs/live-stream-testing.md).
-
-## Snapshot history (optional, off by default)
-
-Settings → Devices & services → **Qubo Doorbell** → **Configure**:
-
-| Option | Default | Meaning |
-|---|---|---|
-| Save snapshot history | off | Keep a copy of every visitor photo (ring and motion) |
-| Folder name (inside Media) | `qubo_doorbell` | A single folder name under Home Assistant's media folder |
-| Photo size limit (MB) | 100 | When photos grow past this, the **oldest photos are deleted automatically** |
-| Also save motion / person photos | off | On motion/person alerts, grab one frame from the live stream (see below) |
-| Minimum gap between motion photos (seconds) | 60 | At most one motion capture per this many seconds |
-| Also save short video clips on motion / person | off | Record a clip from the same stream session |
-| Clip length (seconds) | 15 | 5–60 |
-| Video size limit (MB) | 500 | Separate cap for clips; oldest clips deleted first |
-
-Photos and clips are saved as `media/<folder>/<YYYY-MM-DD>/<HH-MM-SS> <kind>.jpg` / `.mp4`, where kind is
-`ring`, `motion` or `person`, and can be browsed and played in **Media → My media**.
-
-**How motion photos work.** Qubo's motion/person alerts don't include a downloadable photo (only a file
-path on the doorbell), so the integration briefly opens Qubo's cloud live stream, grabs one frame with
-`ffmpeg` (≈ 5–10 s after the alert), and closes the stream. With clips enabled, the same session records
-the clip (video copied without re-encoding, audio as AAC) and the photo is its first frame. It skips the grab during a ring (the ring
-already gives a photo) and while the Qubo app was viewing in the last 30 s, because Qubo's cloud stream
-allows only one viewer.
-
-Every real-time event is also fired on the Home Assistant bus as **`qubo_event`**, so you can trigger
-automations on anything the doorbell sends.
-
-### Event sequence for one button press (HCD04C)
-
-| Order | `service` | `event_name` | Notes |
-|---|---|---|---|
-| 1 | `call` | `incomingCall`, then `stateChanged` (`state: ringing`) | Call to the app starts |
-| 2 | `doorbell` | `visitorAtDoor` | |
-| 3 | `doorbell` | **`doorbellPressed`** | **The ring** — used by the Ring sensor |
-| 4 | `recordingControl` | `stateChanged` (`cause: DOORBELL_PRESSED`) | Recording starts |
-| 5 | `call` | `snapshotAvailable` | `parameters.snapshotUrl` = time-limited photo link |
-| 6 | `call` | `missedCall`, then `stateChanged` (`state: idle`) | Nobody answered |
-
-See [`examples/doorbell_ring_automation.yaml`](examples/doorbell_ring_automation.yaml) for a phone alert that
-adds the visitor photo a few seconds later.
-
-## Privacy & security
-- Your Qubo email/password are stored in Home Assistant's config entry (like other cloud integrations) and are
-  sent only to Qubo's servers by qubopy.
-- The last visitor photo is saved in `config/qubo_doorbell/` (not in `www`, so it is not publicly served).
-- Snapshot history (if enabled) goes into the media folder, which only signed-in Home Assistant users can open.
-- Snapshot links are pre-signed, expiring URLs from Qubo's storage. Anyone holding a link can open it until it
-  expires — don't post them publicly.
-- The integration only subscribes to Qubo's `monitor` MQTT topics (no control channel).
-
-## Not (yet) supported
-- Continuous recording / guaranteed 24/7 live video.
-- Answering / two-way talk.
-
-## Credits
-- [qubopy](https://github.com/selvakk2k/qubopy) by Selva Kumaran K (MIT) — does all the Qubo cloud work.
-
-## License
-MIT
-
+The cloud client is [qubopy](https://github.com/selvakk2k/qubopy), MIT licensed. Its alpha status and undocumented cloud interfaces mean vendor changes may require updates. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
