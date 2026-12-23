@@ -47,6 +47,9 @@ class QuboLiveCamera(QuboEntity, Camera):
         Camera.__init__(self)
         self._attr_unique_id = f"{self._uuid}_live_stream"
         self.stream_options["rtsp_transport"] = "tcp"
+        # Qubo's Wowza packets can lack decoding timestamps. Let PyAV
+        # generate timestamps from packet arrival time instead.
+        self.stream_options["use_wallclock_as_timestamps"] = True
         self._user_app_id: str | None = getattr(device, "_ha_user_app_id", None)
         self._view_lock = asyncio.Lock()
         self._session_gate = get_session_gate(device)
@@ -57,27 +60,45 @@ class QuboLiveCamera(QuboEntity, Camera):
         self._starting = False
         self._cloud_session_open = False
         self._stream_requested_at = float("-inf")
+        self._stream_worker_errors = 0
         device._ha_live_camera = self
 
     @property
     def is_on(self) -> bool:
         return self._live_enabled
 
+    def _worker_error_count(self) -> int:
+        """Number of errors reported by HA's stream worker for this stream."""
+        if self.stream is None:
+            return 0
+        diagnostics = getattr(self.stream, "get_diagnostics", None)
+        if not callable(diagnostics):
+            return 0
+        try:
+            return int(diagnostics().get("worker_error", 0))
+        except (TypeError, ValueError, AttributeError):
+            return 0
+
     @property
     def has_active_viewer(self) -> bool:
-        """Reserve the cloud session while starting or serving video."""
+        """Keep valid sessions; don't reserve a failed stream worker forever."""
         if self._starting:
             return True
         if self._source_is_direct and time.monotonic() - self._stream_requested_at < 300:
             return True
         if self.stream is None:
             return False
-        # Stream currently has no public running property. HA clears its worker
-        # on idle. Keep the just-created stream while its first client starts it.
+        # A worker can remain alive while retrying the same expired signed
+        # URL after "No dts" or HTTP 404. Treat errors after the latest
+        # source as recoverable by a fresh HA viewing request.
+        if self._worker_error_count() > self._stream_worker_errors:
+            return False
+        if time.monotonic() - self._stream_requested_at < STARTUP_GRACE:
+            return True
+        if not getattr(self.stream, "available", True):
+            return False
         worker = getattr(self.stream, "_thread", None)
-        return bool(worker and worker.is_alive()) or (
-            time.monotonic() - self._stream_requested_at < STARTUP_GRACE
-        )
+        return bool(worker and worker.is_alive())
 
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
@@ -180,10 +201,13 @@ class QuboLiveCamera(QuboEntity, Camera):
                     self._inside_create = False
                 if url:
                     self.stream.update_source(url)
+                    self._stream_worker_errors = self._worker_error_count()
                 return self.stream
             self._inside_create = True
             try:
-                return await super().async_create_stream()
+                new_stream = await super().async_create_stream()
+                self._stream_worker_errors = self._worker_error_count()
+                return new_stream
             finally:
                 self._inside_create = False
 
