@@ -48,6 +48,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self.stream_user_app_ids: dict[str, str] = {}
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
+        self.event_history_status: dict[str, str] = {}
         self.detection_listener: QuboDetectionListener | None = None
         self._closed = False
 
@@ -123,16 +124,20 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                     events = self._detection_trackers[key].consume(records, key)
                     result[key] = replace(result[key], detections=events)
                     self.events_available[key] = True
+                    self.event_history_status[key] = "ok"
                     if events:
                         # History and MQTT share identities. Deliver these now:
                         # an unrelated shadow failure must not discard an event
                         # that would then be considered a duplicate live push.
                         self._async_detection_update(key, events)
             except QuboAuthError as err:
+                for key in device_ids:
+                    self.event_history_status[key] = "authentication_required"
                 raise ConfigEntryAuthFailed("Qubo session expired; sign in again") from err
-            except (QuboError, TimeoutError, ValueError, TypeError):
+            except (QuboError, TimeoutError, ValueError, TypeError) as err:
                 for key in device_ids:
                     self.events_available[key] = False
+                    self.event_history_status[key] = type(err).__name__
         async_persist_tokens(self.hass, self.entry, self.client.auth)
         if not result or not any(state.available for state in result.values()):
             raise UpdateFailed("Could not read the selected HCP01 camera state")

@@ -45,6 +45,8 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
+Version **0.3.3** adds monitor-routing diagnostics and a notification action that can be tested without an incoming detection. This improves investigation of missing events; it does not claim that every camera firmware event format is already supported.
+
 Version **0.3.2** updates installer, blueprint and metadata links for `HA-Qubo-HCP01`. Version 0.3.1 fixed installation and CI for the repository root layout. The 0.3.0 feature update added the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
 
 ## Included behavior

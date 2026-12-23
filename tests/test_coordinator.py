@@ -54,6 +54,7 @@ def co(monkeypatch):
     result.stream_user_app_ids = {}
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
+    result.event_history_status = {}
     result._closed = False
     result.async_request_refresh = AsyncMock()
     return result
@@ -103,6 +104,15 @@ async def test_history_detection_is_not_lost_when_shadow_failure_rejects_poll(co
         await co._async_update_data()
     assert co.data["cam"].detections[0].kind == "person"
     co.async_update_listeners.assert_called_once()
+
+
+async def test_history_failure_diagnostics_export_only_error_class(co):
+    co.async_contexts = lambda: [("cam", "detection")]
+    co.client.get_ooi_events = AsyncMock(side_effect=QuboConnectionError("private-response-token"))
+    result = await co._async_update_data()
+    assert result["cam"].available
+    assert co.events_available["cam"] is False
+    assert co.event_history_status["cam"] == "QuboConnectionError"
 
 
 async def test_ptz_coordinator_uses_cloud_wrapper_without_a_camera_handle(co):
