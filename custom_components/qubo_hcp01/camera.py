@@ -13,8 +13,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import QuboConfigEntry
 from .entity import QuboEntity
-from .const import CONF_FORCE_HEVC, CONF_HARDWARE_H264
-from .media import HevcBridge
+from .const import CONF_FORCE_HEVC
+from .media import HevcBridge, video_output_mode
 from .state import as_bool
 
 
@@ -76,7 +76,7 @@ class QuboCloudCamera(QuboEntity, Camera):
                     self._ffmpeg_binary(),
                     lambda: self.coordinator.async_stream_source(self.device_id),
                     lambda source: self.coordinator.async_release_stream(self.device_id, source),
-                    hardware_h264=bool(self.coordinator.entry.options.get(CONF_HARDWARE_H264, False)),
+                    h264_output=video_output_mode(self.coordinator.entry.options),
                 )
             source = await self._hevc_bridge.async_start()
         else:

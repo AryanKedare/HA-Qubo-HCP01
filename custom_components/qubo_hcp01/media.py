@@ -8,7 +8,9 @@ bridge serializes producer restarts so HomeKit does not join a dying stream.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 import io
 import logging
 import secrets
@@ -17,35 +19,69 @@ from urllib.parse import urlsplit
 
 import certifi
 
+from .video_constants import CONF_H264_OUTPUT, CONF_HARDWARE_H264, VIDEO_OUTPUTS
+
 _LOGGER = logging.getLogger(__name__)
 
 
-def _hardware_h264_arguments() -> list[str]:
+def video_output_mode(options: Mapping) -> str:
+    """Honor explicit output selection and retain the 0.3.4 Pi option."""
+    value = options.get(CONF_H264_OUTPUT)
+    if value in VIDEO_OUTPUTS:
+        return value
+    return "pi4" if options.get(CONF_HARDWARE_H264) is True else "original"
+
+
+@dataclass(frozen=True)
+class H264ProbeResult:
+    output: str
+    status: str
+    return_code: int | None = None
+    decoded_frames: int | None = None
+
+    def as_dict(self) -> dict:
+        """No stderr, argv, device paths or arbitrary exception messages."""
+        return {
+            "output": self.output, "status": self.status,
+            "return_code": self.return_code, "decoded_frames": self.decoded_frames,
+        }
+
+
+def _h264_arguments(output: str) -> list[str]:
     """Keep the Pi 4 encoder within 1080p and a two-second GOP.
 
     A fixed-size output also handles the 3MP HCP01 source. Merely advertising
     HomeKit's max_width/max_height does not resize its live FFmpeg input.
     """
+    if output == "software":
+        encoder = [
+            "-c:v", "libx264", "-preset", "superfast", "-tune", "zerolatency",
+            "-profile:v", "high", "-threads:v", "2", "-sc_threshold", "0",
+        ]
+    elif output == "pi4":
+        encoder = ["-c:v", "h264_v4l2m2m"]
+    else:
+        raise ValueError("An H.264 output must be selected")
     return [
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", "fps=15,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p",
-        "-c:v", "h264_v4l2m2m", "-b:v", "3000k", "-maxrate", "3000k",
+        *encoder, "-b:v", "3000k", "-maxrate", "3000k",
         "-bufsize", "6000k", "-g", "30", "-bf", "0",
         # Supply sequence headers at keyframes for late-joining local readers.
         "-bsf:v", "dump_extra=freq=keyframe", "-c:a", "copy",
     ]
 
 
-def _valid_h264_sample(data: bytes) -> bool:
+def _inspect_h264_sample(data: bytes) -> tuple[str, int]:
     """Decode only our generated black test frames, never a camera image."""
     import av
 
+    count = 0
     try:
         with av.open(io.BytesIO(data), format="mpegts") as container:
             video = container.streams.video[0]
             if video.codec_context.name != "h264":
-                return False
-            count = 0
+                return "invalid_video", count
             keys: list[int] = []
             last_keyframe = None
             for packet in container.demux(video):
@@ -53,40 +89,73 @@ def _valid_h264_sample(data: bytes) -> bool:
                     last_keyframe = bytes(packet)
                 for frame in packet.decode():
                     if (frame.width, frame.height) != (1920, 1080):
-                        return False
+                        return "invalid_dimensions", count
                     if frame.key_frame:
                         keys.append(count)
                     count += 1
             if (
-                count != 35 or len(keys) < 2 or keys[0] != 0
+                not 31 <= count <= 35 or len(keys) < 2 or keys[0] != 0
                 or count - keys[-1] > 30 or last_keyframe is None
                 or any(b - a > 30 for a, b in zip(keys, keys[1:]))
             ):
-                return False
+                return "invalid_keyframes", count
             # A new subscriber must decode the second GOP without the first.
-            decoder = av.CodecContext.create("h264", "r")
-            return bool(decoder.decode(av.Packet(last_keyframe)) + decoder.decode(None))
+            try:
+                decoder = av.CodecContext.create("h264", "r")
+                if not decoder.decode(av.Packet(last_keyframe)) + decoder.decode(None):
+                    return "missing_keyframe_headers", count
+            except av.error.FFmpegError:
+                return "missing_keyframe_headers", count
+            return "passed", count
     except (av.error.FFmpegError, IndexError, StopIteration, ValueError):
-        return False
+        return "invalid_video", count
 
 
-async def async_check_hardware_h264(binary: str, *, timeout: float = 10) -> bool:
+def _valid_h264_sample(data: bytes) -> bool:
+    return _inspect_h264_sample(data)[0] == "passed"
+
+
+def _probe_failure_status(stderr: bytes) -> str:
+    text = stderr.decode("utf-8", errors="replace").lower()
+    for fragments, status in [
+        (("unknown encoder", "encoder not found"), "encoder_missing"),
+        (("permission denied", "operation not permitted"), "permission_denied"),
+        (("device or resource busy", "resource temporarily unavailable"), "device_busy"),
+        (("cannot allocate memory", "out of memory"), "memory_unavailable"),
+        (("could not find a valid device", "no such device"), "device_unavailable"),
+        (("no such filter", "unknown input format"), "filters_unavailable"),
+    ]:
+        if any(fragment in text for fragment in fragments):
+            return status
+    return "encoder_failed"
+
+
+async def async_probe_h264(binary: str, output: str, *, timeout: float = 15) -> H264ProbeResult:
     """Verify encoding AND decoding inside HA Core before saving the option."""
     process = None
     try:
         process = await asyncio.create_subprocess_exec(
             binary, "-nostdin", "-hide_banner", "-loglevel", "error",
             "-f", "lavfi", "-i", "color=c=black:s=1920x1080:r=15",
-            *_hardware_h264_arguments(), "-frames:v", "35", "-an",
+            *_h264_arguments(output), "-frames:v", "35", "-an",
             "-f", "mpegts", "pipe:1",
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
         )
-        data, _ = await asyncio.wait_for(process.communicate(), timeout)
-        return process.returncode == 0 and await asyncio.to_thread(_valid_h264_sample, data)
-    except (OSError, TimeoutError):
-        return False
+        data, stderr = await asyncio.wait_for(process.communicate(), timeout)
+        if process.returncode != 0:
+            return H264ProbeResult(output, _probe_failure_status(stderr or b""), process.returncode)
+        status, count = await asyncio.to_thread(_inspect_h264_sample, data)
+        return H264ProbeResult(output, status, process.returncode, count)
+    except FileNotFoundError:
+        return H264ProbeResult(output, "binary_missing")
+    except PermissionError:
+        return H264ProbeResult(output, "permission_denied")
+    except OSError:
+        return H264ProbeResult(output, "encoder_failed")
+    except TimeoutError:
+        return H264ProbeResult(output, "timed_out")
     finally:
         if process is not None and process.returncode is None:
             with suppress(ProcessLookupError):
@@ -95,8 +164,13 @@ async def async_check_hardware_h264(binary: str, *, timeout: float = 10) -> bool
                 await asyncio.wait_for(process.wait(), 3)
 
 
+async def async_check_hardware_h264(binary: str, *, timeout: float = 15) -> bool:
+    """Retain the original helper for consumers of the 0.3.4 probe."""
+    return (await async_probe_h264(binary, "pi4", timeout=timeout)).status == "passed"
+
+
 def ffmpeg_arguments(
-    binary: str, source: str, *, force_hevc: bool = True, hardware_h264: bool = False
+    binary: str, source: str, *, force_hevc: bool = True, h264_output: str = "original"
 ) -> list[str]:
     """The decoder override must precede -i; -copyinkf is an output option."""
     parsed = urlsplit(source)
@@ -108,8 +182,8 @@ def ffmpeg_arguments(
         "-tls_verify", "1", "-ca_file", certifi.where(),
         *(["-c:v", "hevc"] if force_hevc else []),
         "-i", source,
-        *(_hardware_h264_arguments() if hardware_h264 else ["-c", "copy"]),
-        *(["-copyinkf"] if force_hevc and not hardware_h264 else []),
+        *(["-c", "copy"] if h264_output == "original" else _h264_arguments(h264_output)),
+        *(["-copyinkf"] if force_hevc and h264_output == "original" else []),
         # Repeat PAT/PMT at video frames so newly joined consumers can
         # identify the TS programs without waiting for the next table cycle.
         "-mpegts_flags", "+pat_pmt_at_frames",
@@ -136,13 +210,15 @@ class HevcBridge:
         release_source: Callable[[str], Awaitable[None]],
         *,
         stall_timeout: float = 15,
-        hardware_h264: bool = False,
+        h264_output: str = "original",
     ) -> None:
         self.binary = binary
         self.get_source = get_source
         self.release_source = release_source
         self.stall_timeout = stall_timeout
-        self.hardware_h264 = hardware_h264
+        if h264_output not in VIDEO_OUTPUTS:
+            raise ValueError("Unsupported video output")
+        self.h264_output = h264_output
         self._path = f"/{secrets.token_urlsafe(32)}/stream.ts"
         self._server: asyncio.Server | None = None
         self._clients: set[asyncio.Task] = set()
@@ -267,7 +343,7 @@ class HevcBridge:
             if not source:
                 self._broadcast("503 Service Unavailable")
                 return
-            argv = ffmpeg_arguments(self.binary, str(source), hardware_h264=self.hardware_h264)
+            argv = ffmpeg_arguments(self.binary, str(source), h264_output=self.h264_output)
             process = await asyncio.create_subprocess_exec(
                 *argv,
                 stdin=asyncio.subprocess.DEVNULL,

@@ -1,6 +1,6 @@
 # PTZ, person alerts and iCloud recording
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.3.4**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.3.5**.
 
 ## Pan and tilt
 
@@ -26,18 +26,23 @@ If the live connection fails, the existing authenticated event-history poll rema
 
 Select **High** quality in the Qubo integration options. If Force HEVC is enabled, leave HomeKit's **Cameras that support native H.264 streams** unchecked. HomeKit must encode that HEVC source to H.264. On a Raspberry Pi, check CPU use while Apple Home is playing. Core advertises up to 1920×1080 at 30 FPS by default, while the Apple client negotiates the live stream settings. A clear HA view with a blurry Apple view therefore requires checking HomeKit transcoding and negotiated quality rather than assuming the cloud source is low resolution. See [HomeKit camera options](https://www.home-assistant.io/integrations/homekit/#configuration-variables).
 
-### Optional Raspberry Pi 4 hardware output
+### Optional H.264 output for Apple Home
 
-Version 0.3.4 adds an experimental option for a Pi 4 with a working `h264_v4l2m2m` encoder inside HA Core. This lets a HomeKit entry created in the interface keep its pairing and avoid another software video encode.
+Version 0.3.5 replaces the experimental hardware checkbox with a **Video output** menu. **Original HEVC** remains the default. An existing enabled 0.3.4 hardware option is retained as Pi 4 output on upgrade.
 
 1. Close the camera's live viewers. Open **Settings → Devices & services → Qubo HCP01 → Configure**.
-2. Keep **High** quality and **Force H.265/HEVC** enabled. Enable **Pi 4 hardware H.264 output (experimental)**, then submit. A short synthetic black-video test verifies encoding and decoding before the option is saved. It does not open the camera. A failed test leaves the saved settings unchanged.
-3. Open **HomeKit Bridge → Configure** for the camera's accessory. On **Cameras that support native H.264 streams**, select this camera and complete the flow. This selection is correct only after Qubo's hardware H.264 output is enabled.
-4. Open Apple Home's live video and compare clarity and HA CPU usage. Hardware performance and your actual camera stream still require this test.
+2. Keep **High** quality and **Force H.265/HEVC** enabled. Under **Video output**, choose **Efficient software H.264 (1080p/15 FPS)**. This works without a V4L2 hardware encoder. Alternatively, a Pi 4 with an accessible hardware encoder can use **Pi 4 hardware H.264 (experimental)**.
+3. Submit. A short synthetic black-video encode/decode test checks the newly selected encoder and later keyframe headers before saving. It does not open the camera. A failed test keeps the saved settings unchanged and shows a specific failure reason. Retry with software output if the hardware device is unavailable.
+4. After the H.264 selection saves successfully, open **HomeKit Bridge → Configure** for the camera's accessory. On **Cameras that support native H.264 streams**, select this camera and complete the flow. Existing pairing can be retained; YAML changes are unnecessary.
+5. Open Apple Home's live video and compare clarity and HA CPU usage. Hardware and software performance, the live camera stream and Apple Home/HKSV playback still require this test.
 
-The shared output becomes **H.264, 1920×1080, 15 FPS**, at approximately **3 Mbps**, with a two-second GOP and preserved source audio. Input above 1080p is explicitly resized and other aspect ratios are padded. HA views and snapshots use this same output, so source detail above 1080p and source frame rates above 15 FPS are reduced. The cloud lease and encoder remain shared among local consumers. HEVC decoding and scaling can still use CPU; hardware encoding does not make the entire pipeline free of CPU work. Native H.264 copy uses the fixed source bitrate, so a slow remote connection can still struggle.
+Both H.264 outputs share **1920×1080, 15 FPS**, at approximately **3 Mbps**, with a requested two-second GOP and preserved source audio. Input above 1080p is explicitly resized and other aspect ratios are padded. HA views and snapshots use this same output, so source detail above 1080p and source frame rates above 15 FPS are reduced. The cloud lease and encoder remain shared among local consumers. Native H.264 copy uses the fixed source bitrate, so a slow remote connection can still struggle.
 
-To revert, first unselect the camera on HomeKit's native H.264 screen, then disable Qubo's hardware H.264 option. Keep Force HEVC enabled for the original mislabeled source. Do not select native H.264 while Qubo is serving its original HEVC output. The Pi 5 has no H.264 hardware encoder; this option is intended for supported Pi 4 setups and remains off by default. See [Raspberry Pi's encoder comparison](https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-010033-WP-1-H.264%20encoding%20performance%20on%20Raspberry%20Pi%205_series%20computers.pdf).
+Efficient software output uses `libx264` with the `superfast` preset, zero-latency tuning and two encoding threads. It avoids HomeKit's separate default software video encode when native H.264 is selected. HEVC decoding, scaling and software encoding still use CPU; no measured CPU-reduction claim is made for a Pi 4. Pi hardware output uses `h264_v4l2m2m`; the Pi 5 has no H.264 hardware encoder. See [Raspberry Pi's encoder comparison](https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-010033-WP-1-H.264%20encoding%20performance%20on%20Raspberry%20Pi%205_series%20computers.pdf).
+
+A failed test is available as `data.video_preflight` in downloaded diagnostics until reload/restart. It contains only the requested output, a fixed status label, numeric exit code and decoded frame count. FFmpeg stderr, paths, URLs and exception messages are excluded. Status labels distinguish `encoder_missing`, `device_unavailable`, `permission_denied`, `device_busy`, `memory_unavailable`, `filters_unavailable`, `timed_out` and video/keyframe validation failures. The 0.3.4 generic error alone does not establish which failure occurred. The test allows a few missing drain frames only if the remaining video contains a decodable later keyframe and the requested keyframe interval.
+
+To revert, first unselect the camera on HomeKit's native H.264 screen, then choose **Original HEVC** in Qubo's output menu. Keep Force HEVC enabled for the original mislabeled source. Select native H.264 in HomeKit only while Qubo is serving an H.264 output.
 
 ## Apple iCloud / HomeKit Secure Video
 
@@ -46,7 +51,7 @@ Home Assistant 2026.12.3 includes [HomeKit Secure Video support](https://www.hom
 1. Add the Qubo camera to **HomeKit Bridge** in **accessory** mode, selecting that single camera entity.
 2. In that HomeKit entry's options, choose **HomeKit Secure Video (H.264 recording)** as the camera mode.
 3. Use the Qubo **Detection** event entity as the motion trigger. It has the motion device class and belongs to the camera's device, which enables HomeKit's automatic linking. If needed, set `linked_motion_sensor` to the actual `event.…_detection` entity in your HomeKit configuration.
-4. For the original **Force H.265/HEVC** output, leave **Cameras that support native H.264 streams** unchecked. HomeKit must encode the HEVC source to H.264; this requires sufficient CPU. If the optional Pi 4 hardware H.264 output is enabled, select the camera on that screen instead, as described above.
+4. For the original **Force H.265/HEVC** output, leave **Cameras that support native H.264 streams** unchecked. HomeKit must encode the HEVC source to H.264; this requires sufficient CPU. If either optional H.264 output is enabled, select the camera on that screen instead, as described above.
 5. In Apple Home, enable **Stream & Allow Recording** for the camera and choose the desired recording activity filters.
 
 Your shared-stream fixes are included: local HA and HomeKit readers share one FFmpeg process and cloud lease. Camera on/off actions now use the same reported privacy setting as the Qubo app. Turning the camera off stops its HA media consumer.

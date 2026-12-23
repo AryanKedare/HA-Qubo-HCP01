@@ -23,7 +23,7 @@ from qubopy.exceptions import QuboAuthError, QuboConnectionError, QuboError
 import voluptuous as vol
 
 from .auth import token_data
-from .media import async_check_hardware_h264
+from .media import async_probe_h264, video_output_mode
 from .state import supported_model
 from .const import (
     AUTH_TIMEOUT,
@@ -32,7 +32,8 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_QUALITY,
     CONF_FORCE_HEVC,
-    CONF_HARDWARE_H264,
+    CONF_H264_OUTPUT,
+    VIDEO_OUTPUTS,
     CONF_REFRESH_TOKEN,
     CONF_USER_UUID,
     DEFAULT_POLL_INTERVAL,
@@ -368,14 +369,18 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
         """Manage the supported settings."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input.get(CONF_HARDWARE_H264, False):
+            output = user_input.get(CONF_H264_OUTPUT, "original")
+            if output != "original":
                 if not user_input.get(CONF_FORCE_HEVC, False):
-                    errors[CONF_HARDWARE_H264] = "hardware_h264_requires_hevc"
-                elif not self.config_entry.options.get(CONF_HARDWARE_H264, False):
+                    errors[CONF_H264_OUTPUT] = "h264_requires_hevc"
+                elif output != video_output_mode(self.config_entry.options):
                     from homeassistant.components.ffmpeg import get_ffmpeg_manager
 
-                    if not await async_check_hardware_h264(get_ffmpeg_manager(self.hass).binary):
-                        errors[CONF_HARDWARE_H264] = "hardware_h264_unavailable"
+                    probe = await async_probe_h264(get_ffmpeg_manager(self.hass).binary, output)
+                    if coordinator := getattr(self.config_entry, "runtime_data", None):
+                        coordinator.video_preflight = probe.as_dict()
+                    if probe.status != "passed":
+                        errors[CONF_H264_OUTPUT] = f"h264_{probe.status}"
             if not errors:
                 return self.async_create_entry(title="", data=user_input)
         defaults = user_input if user_input is not None else self.config_entry.options
@@ -401,9 +406,11 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
                         default=defaults.get(CONF_FORCE_HEVC, False),
                     ): bool,
                     vol.Optional(
-                        CONF_HARDWARE_H264,
-                        default=defaults.get(CONF_HARDWARE_H264, False),
-                    ): bool,
+                        CONF_H264_OUTPUT,
+                        default=video_output_mode(defaults),
+                    ): selector.SelectSelector(selector.SelectSelectorConfig(
+                        options=list(VIDEO_OUTPUTS), translation_key="h264_output",
+                    )),
                 }
             ),
             errors=errors,

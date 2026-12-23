@@ -110,12 +110,12 @@ async def test_privacy_blocks_cached_stream_reuse():
     assert await entity.async_create_stream() is None
 
 
-@pytest.mark.parametrize("hardware", [False, True])
-async def test_force_hevc_uses_bridge_without_preminting_cloud_source(monkeypatch, hardware):
+@pytest.mark.parametrize("output", ["original", "pi4", "software"])
+async def test_force_hevc_uses_bridge_without_preminting_cloud_source(monkeypatch, output):
     co = SimpleNamespace(
         devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
         data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
-        entry=SimpleNamespace(options={"force_hevc": True, "hardware_h264": hardware}),
+        entry=SimpleNamespace(options={"force_hevc": True, "h264_output": output}),
         async_stream_source=AsyncMock(return_value="rtsps://example.invalid/session"),
         async_release_stream=AsyncMock(), last_update_success=True,
     )
@@ -125,7 +125,7 @@ async def test_force_hevc_uses_bridge_without_preminting_cloud_source(monkeypatc
     entity = QuboCloudCamera(co, "cam")
     entity._ffmpeg_binary = lambda: "ffmpeg"
     assert await entity.stream_source() == "http://127.0.0.1:1234/private/stream.ts"
-    assert factory.call_args.kwargs == {"hardware_h264": hardware}
+    assert factory.call_args.kwargs == {"h264_output": output}
     co.async_stream_source.assert_not_awaited()
     assert await factory.call_args.args[1]() == "rtsps://example.invalid/session"
     await factory.call_args.args[2]("owned-source")
