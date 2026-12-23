@@ -1,10 +1,12 @@
 blueprint:
   name: Qubo HCP01 person notification
   description: >-
-    Send a Home Assistant mobile notification for each new person detection,
+    Send Home Assistant mobile notifications for each new person detection,
     with a configurable cooldown. Uses the Qubo Detection event entity and
     ignores motion-only events and state restoration. Requires Home Assistant
-    2026.12.3 or newer and the Home Assistant app on the selected phone.
+    2026.12.3 or newer and the Home Assistant app on each selected phone.
+    Choose a primary phone and optionally any additional phones. Duplicate
+    selections are notified once. Each phone is attempted independently.
     Enable person detection in the Qubo app first.
     After saving, Run actions can test phone delivery without a detection.
   domain: automation
@@ -20,10 +22,18 @@ blueprint:
             - integration: qubo_hcp01
               domain: event
     phone:
-      name: Phone to notify
+      name: Primary phone
       selector:
         device:
           integration: mobile_app
+    additional_phones:
+      name: Additional phones
+      description: Other phones registered in this Home Assistant through the Companion app.
+      default: []
+      selector:
+        device:
+          integration: mobile_app
+          multiple: true
     cooldown:
       name: Minimum time between alerts
       default: 30
@@ -35,6 +45,12 @@ blueprint:
           mode: box
 variables:
   detection_entity_id: !input detection_entity
+  primary_phone_id: !input phone
+  additional_phone_ids: !input additional_phones
+  extra_phone_ids: >-
+    {{ additional_phone_ids | select('string') | reject('eq', '')
+       | reject('eq', primary_phone_id) | unique | list }}
+  notification_message: "{{ state_attr(detection_entity_id, 'friendly_name') or 'Qubo camera' }}: person detection alert."
 triggers:
   - trigger: event.received
     target:
@@ -43,11 +59,25 @@ triggers:
       event_type:
         - person
 actions:
-  - device_id: !input phone
-    domain: mobile_app
-    type: notify
-    title: Qubo person alert
-    message: "{{ state_attr(detection_entity_id, 'friendly_name') or 'Qubo camera' }}: person detection alert."
+  - parallel:
+      - sequence:
+          - device_id: !input phone
+            domain: mobile_app
+            type: notify
+            title: Qubo person alert
+            message: "{{ notification_message }}"
+            continue_on_error: true
+      - sequence:
+          - repeat:
+              for_each: "{{ extra_phone_ids }}"
+              sequence:
+                - action: notify.send_message
+                  target:
+                    device_id: "{{ repeat.item }}"
+                  data:
+                    title: Qubo person alert
+                    message: "{{ notification_message }}"
+                  continue_on_error: true
   - delay:
       seconds: !input cooldown
 mode: single

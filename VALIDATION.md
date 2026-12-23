@@ -15,7 +15,7 @@ No Qubo account/camera was contacted by these tests. The browser preview is vide
 
 ## Home Assistant integration suite
 
-Version 0.4.0 suite: **313 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22. The separately installed relay dependency is go2rtc-client 0.4.0.
+Initial version 0.4.0 suite: **313 tests passed** against **Home Assistant 2026.12.3**, using Python **3.14.2** and **qubopy 0.3.6**. The Home Assistant version was verified against current public PyPI metadata on 2026-12-22. The separately installed relay dependency is go2rtc-client 0.4.0.
 
 The test environment also used the release's Stream requirements: PyAV 19.0.2, NumPy 2.3.2 and PyTurboJPEG 1.8.3. Pytest was 9.2.0 and pytest-asyncio 1.5.0. The isolated local environment included HA's exact core dependencies except the unrelated Bluetooth package.
 
@@ -73,3 +73,7 @@ python -m pytest -q
 ```
 
 The repository's HCP01 workflow runs this suite from the repository root. The Validate workflow checks the installer and runs hassfest. Remote CI results are separate from the local results above.
+
+## Multi-phone blueprint follow-up
+
+Six notification blueprint checks passed locally against the same HA 2026.12.3 runtime. They cover manual actions with/without an entity name, the original single-phone saved input, multiple additional phones, duplicate suppression and continued attempts after either the primary or an additional phone fails. The fan-out cases run HA's actual script engine and service-target template renderer with fake outbound notification handlers. No real notification was sent. The update preserves the existing `phone` input and adds optional `additional_phones`; users re-import the blueprint and edit their automation without reinstalling the integration.
