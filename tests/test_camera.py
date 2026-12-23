@@ -7,8 +7,19 @@ import asyncio
 from homeassistant.components.camera import CameraEntityFeature
 import pytest
 
-from custom_components.qubo_hcp01.camera import QuboCloudCamera
+from custom_components.qubo_hcp01.camera import QuboCloudCamera, QuboRelayCamera, async_setup_entry
 from custom_components.qubo_hcp01.state import Attribute, CameraState
+
+LOCAL_SOURCE = "http://127.0.0.1:1234/private/stream.ts"
+
+
+@pytest.fixture(autouse=True)
+def bridge_factory(monkeypatch):
+    bridge = SimpleNamespace(async_start=AsyncMock(return_value=LOCAL_SOURCE), async_close=AsyncMock())
+    factory = Mock(return_value=bridge)
+    monkeypatch.setattr("custom_components.qubo_hcp01.camera.HevcBridge", factory)
+    monkeypatch.setattr(QuboCloudCamera, "_ffmpeg_binary", lambda _: "ffmpeg-test")
+    return factory
 
 
 async def test_camera_power_uses_privacy_api_and_closes_media_on_off():
@@ -30,7 +41,7 @@ async def test_camera_power_uses_privacy_api_and_closes_media_on_off():
     assert co.async_write.await_args.args == ("cam", "cameraFunction", "state", "enable")
 
 
-async def test_camera_is_initialized_and_delegates_stream_open():
+async def test_camera_is_initialized_and_defers_cloud_open_to_shared_bridge(bridge_factory):
     co = SimpleNamespace(
         devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
         data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})},
@@ -44,8 +55,9 @@ async def test_camera_is_initialized_and_delegates_stream_open():
     assert entity.is_on is True
     assert entity.available is True
     assert entity.stream_options == {"rtsp_transport": "tcp", "use_wallclock_as_timestamps": True}
-    assert await entity.stream_source() == "rtsps://example.invalid/session"
-    co.async_stream_source.assert_awaited_once_with("cam")
+    assert await entity.stream_source() == LOCAL_SOURCE
+    co.async_stream_source.assert_not_awaited()
+    assert bridge_factory.call_args.kwargs == {"h264_output": "original", "force_hevc": False}
     co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("disable")})
     assert entity.is_on is False
     entity.stream = SimpleNamespace(available=False)
@@ -70,11 +82,11 @@ async def test_cached_idle_stream_gets_a_new_authenticated_source(monkeypatch):
     entity.stream = stream
     monkeypatch.setattr("homeassistant.components.camera.Camera.async_create_stream", AsyncMock(return_value=stream))
     assert await entity.async_create_stream() is stream
-    stream.update_source.assert_called_once_with("rtsps://example.invalid/new-session")
+    stream.update_source.assert_called_once_with(LOCAL_SOURCE)
     assert stream.pyav_options["tls_verify"] == "1"
     assert stream.pyav_options["ca_file"]
     await entity.async_create_stream()
-    assert co.async_stream_source.await_count == 1
+    co.async_stream_source.assert_not_awaited()
 
 
 async def test_failed_stream_source_is_renewed_once_and_removal_stops_it():
@@ -93,7 +105,7 @@ async def test_failed_stream_source_is_renewed_once_and_removal_stops_it():
     task = entity._source_task
     assert task is not None
     await task
-    stream.update_source.assert_called_once_with("rtsps://example.invalid/replacement")
+    stream.update_source.assert_called_once_with(LOCAL_SOURCE)
     entity._handle_stream_update()
     assert entity._source_task is task
     await entity.async_will_remove_from_hass()
@@ -125,10 +137,47 @@ async def test_force_hevc_uses_bridge_without_preminting_cloud_source(monkeypatc
     entity = QuboCloudCamera(co, "cam")
     entity._ffmpeg_binary = lambda: "ffmpeg"
     assert await entity.stream_source() == "http://127.0.0.1:1234/private/stream.ts"
-    assert factory.call_args.kwargs == {"h264_output": output}
+    assert factory.call_args.kwargs == {"h264_output": output, "force_hevc": True}
     co.async_stream_source.assert_not_awaited()
     assert await factory.call_args.args[1]() == "rtsps://example.invalid/session"
     await factory.call_args.args[2]("owned-source")
     co.async_release_stream.assert_awaited_once_with("cam", "owned-source")
     await entity.async_will_remove_from_hass()
     bridge.async_close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("microphone", [False, True])
+async def test_only_selected_relay_camera_uses_native_webrtc(microphone):
+    options = {"relay_url": "http://relay.invalid:1984", "relay_stream": "known_camera", "relay_camera": "cam", "relay_microphone": microphone}
+    co = SimpleNamespace(entry=SimpleNamespace(options=options),
+        devices={key: SimpleNamespace(model="HCP01", name=key) for key in ("cam", "other")})
+    added = []
+    await async_setup_entry(None, SimpleNamespace(runtime_data=co, options=options), lambda rows: added.extend(rows))
+    assert type(added[0]) is QuboRelayCamera and type(added[1]) is QuboCloudCamera
+    assert added[0].camera_entity_capabilities.two_way_audio is microphone
+    assert added[1].camera_entity_capabilities.two_way_audio is False
+    assert added[0]._supports_native_async_webrtc and not added[1]._supports_native_async_webrtc
+
+
+async def test_relay_offer_is_privacy_gated_and_close_releases_sessions():
+    co = SimpleNamespace(entry=SimpleNamespace(options={}),
+        devices={"cam": SimpleNamespace(model="HCP01", name="Test")},
+        data={"cam": CameraState({("cameraFunction", "state"): Attribute("disable")})})
+    entity = QuboRelayCamera(co, "cam")
+    relay = SimpleNamespace(async_handle_offer=AsyncMock(), async_on_candidate=AsyncMock(), close_session=Mock(), async_close=AsyncMock())
+    entity._relay = relay
+    send = Mock()
+    await entity.async_handle_async_webrtc_offer("synthetic-offer", "session", send)
+    relay.async_handle_offer.assert_not_awaited()
+    assert send.call_args.args[0].code == "qubo_camera_unavailable"
+    co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("enable")})
+    entity.async_get_webrtc_client_configuration = Mock(return_value=SimpleNamespace(configuration=SimpleNamespace(ice_servers=[])))
+    await entity.async_handle_async_webrtc_offer("synthetic-offer", "session", send)
+    relay.async_handle_offer.assert_awaited_once_with("synthetic-offer", "session", send, ice_servers=[])
+    await entity.async_on_webrtc_candidate("session", "synthetic-candidate")
+    relay.async_on_candidate.assert_awaited_once_with("session", "synthetic-candidate")
+    entity.close_webrtc_session("session")
+    relay.close_session.assert_called_once_with("session")
+    await entity.async_stop_media()
+    relay.async_close.assert_awaited_once()
+    assert entity._relay is None

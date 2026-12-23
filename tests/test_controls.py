@@ -10,9 +10,10 @@ from qubopy.models import DeviceModelInfo, DeviceShadow, LiveStreamUrl
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.qubo_hcp01.coordinator import QuboCoordinator
-from custom_components.qubo_hcp01.api import async_write_attribute
+from custom_components.qubo_hcp01.api import async_reboot_camera, async_write_attribute
 from custom_components.qubo_hcp01.state import Attribute, CameraState
-from custom_components.qubo_hcp01.switch import QuboSettingSwitch, SETTINGS
+from custom_components.qubo_hcp01.switch import QuboDetectionModeSwitch, QuboSettingSwitch, SETTINGS
+from custom_components.qubo_hcp01.sensor import QuboStateSensor, SENSORS
 from custom_components.qubo_hcp01.select import async_setup_entry as setup_selects
 
 
@@ -48,12 +49,12 @@ async def test_privacy_uses_native_flat_attribute_envelope():
     )
 
 
-async def test_generic_setting_uses_native_shadow_envelope():
+async def test_generic_setting_uses_current_dashboard_flat_attribute_envelope():
     client = SimpleNamespace(request=AsyncMock(return_value={}), sp_id="sp")
     await async_write_attribute(client, camera(client), "recordingConfig", "LEDState", "disable")
     client.request.assert_awaited_once_with(
-        "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/cam/shadow",
-        json_data={"service": "recordingConfig", "attributes": {"LEDState": "disable"}, "instanceId": 0},
+        "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/cam/shadow/attribute",
+        json_data={"serviceName": "recordingConfig", "attributeName": "LEDState", "attributeValue": "disable", "instanceId": 0},
     )
 
 
@@ -69,6 +70,71 @@ async def test_privacy_switch_inverts_camera_enabled_state():
     co.async_write.assert_awaited_once_with("cam", "cameraFunction", "state", "disable")
     co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("disable")})
     assert entity.is_on is True
+
+
+@pytest.mark.parametrize("key,current,on,off", [
+    ("tracking", False, "true", "false"),
+    ("recording_led", "enable", "enable", "disable"),
+    ("intruder_alarm", "disable", "enable", "disable"),
+])
+async def test_dashboard_switches_use_app_values(key, current, on, off):
+    spec = next(spec for spec in SETTINGS if spec[0] == key)
+    co = SimpleNamespace(devices={"cam": camera(None)},
+        data={"cam": CameraState({(spec[2], spec[3]): Attribute(current)})}, async_write=AsyncMock())
+    entity = QuboSettingSwitch(co, "cam", spec)
+    assert entity.entity_registry_enabled_default
+    await entity.async_turn_on()
+    assert co.async_write.await_args.args == ("cam", spec[2], spec[3], on)
+    await entity.async_turn_off()
+    assert co.async_write.await_args.args == ("cam", spec[2], spec[3], off)
+    co.data["cam"] = CameraState({(spec[2], spec[3]): Attribute(None)})
+    assert entity.is_on is None
+    with pytest.raises(HomeAssistantError, match="not reported"):
+        await entity.async_turn_on()
+    assert co.async_write.await_count == 2
+
+
+async def test_detection_toggles_preserve_single_mode_and_off_noop():
+    co = SimpleNamespace(devices={"cam": camera(None)}, async_write=AsyncMock(),
+        data={"cam": CameraState({("recordingConfig", "triggerEventType"): Attribute("motionDetected")})})
+    person = QuboDetectionModeSwitch(co, "cam", "personDetected", "Person detection")
+    motion = QuboDetectionModeSwitch(co, "cam", "motionDetected", "Motion detection")
+    assert not person.is_on and motion.is_on
+    await person.async_turn_off()
+    co.async_write.assert_not_awaited()
+    await person.async_turn_on()
+    co.async_write.assert_awaited_once_with("cam", "recordingConfig", "triggerEventType", "personDetected")
+    # Reported confirmation, rather than an optimistic toggle, determines state.
+    assert not person.is_on and motion.is_on
+    co.data["cam"] = CameraState({("recordingConfig", "triggerEventType"): Attribute("personDetected")})
+    assert person.is_on and not motion.is_on
+    await person.async_turn_off()
+    assert co.async_write.await_args.args == ("cam", "recordingConfig", "triggerEventType", "NoRecording")
+    co.data["cam"] = CameraState({("recordingConfig", "triggerEventType"): Attribute("unrecognized")})
+    assert person.is_on is None
+    with pytest.raises(HomeAssistantError, match="supported detection mode"):
+        await person.async_turn_on()
+
+
+async def test_reboot_matches_cloud_ui_without_handle():
+    client = SimpleNamespace(request=AsyncMock(), sp_id="sp")
+    dev = QuboCamera(DeviceModelInfo(uuid="cam", model="HCP01", unit_uuid="unit", entity_uuid="entity"), client)
+    await async_reboot_camera(client, dev)
+    client.request.assert_awaited_once_with(
+        "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/cam/command",
+        json_data={"topic": "/control/unit/cam/deviceReboot", "payload": {"devices": {
+            "deviceUUID": "cam", "services": {"deviceReboot": {"commands": {
+                "reboot": {"instanceId": 0, "parameters": {"": ""}},
+            }}},
+        }}},
+    )
+
+
+def test_wifi_name_reads_camera_ssid_field():
+    co = SimpleNamespace(devices={"cam": camera(None)},
+        data={"cam": CameraState({("wifiSettings", "SSIDName"): Attribute("Synthetic Wi-Fi")})})
+    sensor = QuboStateSensor(co, "cam", next(spec for spec in SENSORS if spec[0] == "wifi_ssid"))
+    assert sensor.native_value == "Synthetic Wi-Fi"
 
 
 async def test_no_selector_is_created_from_a_value_alone():

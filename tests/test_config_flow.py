@@ -475,9 +475,10 @@ async def test_options_defaults_and_input_bounds() -> None:
     options.context = {"source": "init"}
     result = await options.async_step_init()
     schema = result["data_schema"]
-    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "force_hevc": False, "h264_output": "original"}
+    local_defaults = {"record_detections": True, "clip_duration": 30, "relay_url": "", "relay_stream": "qubo_hcp01", "relay_camera": "camera-hcp01", "relay_microphone": False}
+    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "force_hevc": False, "h264_output": "original", **local_defaults}
     assert schema({CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low"}) == {
-        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "force_hevc": False, "h264_output": "original"
+        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "force_hevc": False, "h264_output": "original", **local_defaults
     }
     assert schema({"force_hevc": True})["force_hevc"] is True
     for data in (
@@ -486,6 +487,7 @@ async def test_options_defaults_and_input_bounds() -> None:
         {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "unknown"},
         {"force_hevc": "true"},
         {"h264_output": "unsupported"},
+        {"clip_duration": 9}, {"clip_duration": 121},
     ):
         with pytest.raises(vol.Invalid):
             schema(data)
@@ -523,7 +525,8 @@ async def test_output_option_probes_changed_encoder_and_keeps_settings_on_failur
     if error:
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {"h264_output": error}
-        assert result["data_schema"]({}) == submitted
+        rendered = result["data_schema"]({})
+        assert all(rendered[key] == value for key, value in submitted.items())
     else:
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["data"] == submitted
@@ -534,6 +537,40 @@ async def test_output_option_probes_changed_encoder_and_keeps_settings_on_failur
         assert entry.runtime_data.video_preflight == report.as_dict()
     assert flow.hass.config_entries.updates == []
     assert flow.hass.config_entries.reloads == []
+
+
+@pytest.mark.parametrize("target,expected", [("", "relay_camera_required"), ("unselected-camera", "relay_camera_required"), ("camera-hcp01", None)])
+async def test_relay_options_bind_one_selected_camera_and_preserve_local_settings(monkeypatch, target, expected):
+    entry = make_entry(options={"recording_disabled_devices": ["camera-hcp01", "removed-camera"]})
+    flow = flow_module.QuboHcp01ConfigFlow.async_get_options_flow(entry)
+    flow.hass = make_hass(entry)
+    flow.handler, flow.flow_id, flow.context = entry.entry_id, "relay-options", {"source": "init"}
+    probe = AsyncMock()
+    monkeypatch.setattr(flow_module, "async_validate_relay", probe)
+    monkeypatch.setattr(flow_module, "async_get_clientsession", lambda _: "shared-session")
+    data = {"relay_url": "http://relay.invalid:1984/", "relay_stream": "known_camera", "relay_camera": target, "relay_microphone": False, "record_detections": True, "clip_duration": 30}
+    result = await flow.async_step_init(data)
+    if expected:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"]["relay_camera"] == expected
+        probe.assert_not_awaited()
+    else:
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"]["relay_url"] == "http://relay.invalid:1984"
+        assert result["data"]["recording_disabled_devices"] == ["camera-hcp01"]
+        probe.assert_awaited_once_with("shared-session", "http://relay.invalid:1984", "known_camera")
+
+
+async def test_blank_relay_url_keeps_cloud_mode_without_a_network_probe(monkeypatch):
+    entry = make_entry()
+    flow = flow_module.QuboHcp01ConfigFlow.async_get_options_flow(entry)
+    flow.hass = make_hass(entry)
+    flow.handler, flow.flow_id, flow.context = entry.entry_id, "relay-options", {"source": "init"}
+    probe = AsyncMock()
+    monkeypatch.setattr(flow_module, "async_validate_relay", probe)
+    result = await flow.async_step_init({"relay_url": "   ", "record_detections": False})
+    assert result["data"]["relay_url"] == ""
+    probe.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -26,10 +26,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry, async_a
         for spec in COMMANDS
         if spec[0] in PTZ_COMMANDS
         or (
-            isinstance(device.info.extra_data.get("handleName"), str)
-            and device.info.extra_data["handleName"]
+            device.unit_id and device.entity_id and device.device_id
         )
     )
+    if getattr(coordinator, "media", None) is not None:
+        async_add_entities(
+            QuboMediaButton(coordinator, key, action)
+            for key in coordinator.devices
+            for action in ("record", "capture")
+        )
 
 
 class QuboCommandButton(QuboEntity, ButtonEntity):
@@ -41,7 +46,7 @@ class QuboCommandButton(QuboEntity, ButtonEntity):
         if self.command == "reboot":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_device_class = ButtonDeviceClass.RESTART
-            self._attr_entity_registry_enabled_default = False
+            self._attr_entity_registry_enabled_default = True
 
     @property
     def available(self) -> bool:
@@ -53,3 +58,22 @@ class QuboCommandButton(QuboEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_command(self.device_id, self.command)
+
+
+class QuboMediaButton(QuboEntity, ButtonEntity):
+    def __init__(self, coordinator, device_id: str, action: str) -> None:
+        super().__init__(coordinator, device_id, f"local_{action}")
+        self.action = action
+        self._attr_name = "Record clip" if action == "record" else "Capture snapshot"
+        self._attr_icon = "mdi:record-rec" if action == "record" else "mdi:camera"
+
+    @property
+    def available(self) -> bool:
+        media = self.coordinator.media
+        return super().available and media.ready and (self.action != "record" or not media.state(self.device_id).recording)
+
+    async def async_press(self) -> None:
+        if self.action == "capture":
+            await self.coordinator.media.async_capture(self.device_id)
+        else:
+            self.coordinator.media.start_recording(self.device_id)

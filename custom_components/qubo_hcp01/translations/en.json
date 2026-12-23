@@ -86,12 +86,18 @@
     "step": {
       "init": {
         "title": "Camera settings",
-        "description": "Choose polling, source quality and video output. H.264 output shares a 1080p/15 FPS stream with HA and Apple Home. Efficient software encoding works without a Pi hardware encoder. After enabling either H.264 output, select this camera as native H.264 in HomeKit Bridge. Unselect it there before returning to original HEVC.",
+        "description": "Choose source/video output and local detection recordings. Saved clips and snapshots expire after five days. Optional relay settings require an existing named go2rtc source; enable its microphone only after return audio works. Leave relay URL empty to keep cloud viewing.",
         "data": {
           "poll_interval": "Update interval in seconds (30\u2013300)",
           "quality": "Live video quality",
           "force_hevc": "Force H.265/HEVC (mislabeled HCP01 streams)",
-          "h264_output": "Video output"
+          "h264_output": "Video output",
+          "record_detections": "Save new detection clips to HA",
+          "clip_duration": "Clip duration in seconds (10\u2013120)",
+          "relay_url": "Optional talkback/video relay base URL",
+          "relay_stream": "Registered relay stream name",
+          "relay_camera": "Camera served by this relay stream",
+          "relay_microphone": "Enable microphone (return audio already tested)"
         }
       }
     },
@@ -109,7 +115,11 @@
       "h264_invalid_video": "The encoder did not produce readable H.264 video. The saved output was kept.",
       "h264_invalid_dimensions": "The encoded video was not 1920x1080. The saved output was kept.",
       "h264_invalid_keyframes": "The encoded video failed its keyframe interval check. Try a different video output.",
-      "h264_missing_keyframe_headers": "A new viewer could not decode a later keyframe. Try Efficient software H.264, or keep the original output."
+      "h264_missing_keyframe_headers": "A new viewer could not decode a later keyframe. Try Efficient software H.264, or keep the original output.",
+      "invalid_relay_url": "Enter a root HTTP or HTTPS relay URL without credentials, path, query or fragment.",
+      "invalid_relay_stream": "Enter the name of an existing relay stream.",
+      "relay_camera_required": "Select the camera that belongs to this relay stream.",
+      "relay_unavailable": "The relay is unreachable, unsupported or does not contain this stream."
     }
   },
   "selector": {

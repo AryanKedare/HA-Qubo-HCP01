@@ -24,6 +24,7 @@ import voluptuous as vol
 
 from .auth import token_data
 from .media import async_probe_h264, video_output_mode
+from .relay import async_validate_relay, validate_relay_stream_name, validate_relay_url
 from .state import supported_model
 from .const import (
     AUTH_TIMEOUT,
@@ -32,6 +33,14 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_QUALITY,
     CONF_FORCE_HEVC,
+    CONF_RECORD_DETECTIONS,
+    CONF_RECORD_DISABLED,
+    CONF_CLIP_DURATION,
+    DEFAULT_CLIP_DURATION,
+    CONF_RELAY_URL,
+    CONF_RELAY_STREAM,
+    CONF_RELAY_CAMERA,
+    CONF_RELAY_MICROPHONE,
     CONF_H264_OUTPUT,
     VIDEO_OUTPUTS,
     CONF_REFRESH_TOKEN,
@@ -368,7 +377,16 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Manage the supported settings."""
         errors: dict[str, str] = {}
+        selected = self.config_entry.data.get(CONF_DEVICE_IDS, [])
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        devices = getattr(coordinator, "devices", {})
+        camera_choices = [{"value": "", "label": "No relay camera"}] + [
+            {"value": key, "label": str(getattr(devices.get(key), "name", None) or f"Camera {index + 1}")[:100]}
+            for index, key in enumerate(selected)
+        ]
         if user_input is not None:
+            if CONF_RELAY_URL in user_input and not user_input[CONF_RELAY_URL].strip():
+                user_input = {**user_input, CONF_RELAY_URL: ""}
             output = user_input.get(CONF_H264_OUTPUT, "original")
             if output != "original":
                 if not user_input.get(CONF_FORCE_HEVC, False):
@@ -381,7 +399,31 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
                         coordinator.video_preflight = probe.as_dict()
                     if probe.status != "passed":
                         errors[CONF_H264_OUTPUT] = f"h264_{probe.status}"
+            if user_input.get(CONF_RELAY_URL, "").strip():
+                try:
+                    relay_url = validate_relay_url(user_input[CONF_RELAY_URL])
+                except ValueError:
+                    errors[CONF_RELAY_URL] = "invalid_relay_url"
+                try:
+                    relay_stream = validate_relay_stream_name(user_input.get(CONF_RELAY_STREAM, ""))
+                except ValueError:
+                    errors[CONF_RELAY_STREAM] = "invalid_relay_stream"
+                target = user_input.get(CONF_RELAY_CAMERA, "")
+                if target not in selected:
+                    errors[CONF_RELAY_CAMERA] = "relay_camera_required"
+                if not errors:
+                    changed = any(user_input.get(key) != self.config_entry.options.get(key) for key in (CONF_RELAY_URL, CONF_RELAY_STREAM, CONF_RELAY_CAMERA))
+                    if changed:
+                        from homeassistant.exceptions import HomeAssistantError
+
+                        try:
+                            await async_validate_relay(async_get_clientsession(self.hass), relay_url, relay_stream)
+                        except HomeAssistantError:
+                            errors[CONF_RELAY_URL] = "relay_unavailable"
+                    user_input = {**user_input, CONF_RELAY_URL: relay_url, CONF_RELAY_STREAM: relay_stream}
             if not errors:
+                if disabled := self.config_entry.options.get(CONF_RECORD_DISABLED):
+                    user_input = {**user_input, CONF_RECORD_DISABLED: [key for key in disabled if key in selected]}
                 return self.async_create_entry(title="", data=user_input)
         defaults = user_input if user_input is not None else self.config_entry.options
         return self.async_show_form(
@@ -411,6 +453,12 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
                     ): selector.SelectSelector(selector.SelectSelectorConfig(
                         options=list(VIDEO_OUTPUTS), translation_key="h264_output",
                     )),
+                    vol.Optional(CONF_RECORD_DETECTIONS, default=defaults.get(CONF_RECORD_DETECTIONS, True)): bool,
+                    vol.Optional(CONF_CLIP_DURATION, default=defaults.get(CONF_CLIP_DURATION, DEFAULT_CLIP_DURATION)): vol.All(vol.Coerce(int), vol.Range(min=10, max=120)),
+                    vol.Optional(CONF_RELAY_URL, default=defaults.get(CONF_RELAY_URL, "")): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.URL)),
+                    vol.Optional(CONF_RELAY_STREAM, default=defaults.get(CONF_RELAY_STREAM, "qubo_hcp01")): str,
+                    vol.Optional(CONF_RELAY_CAMERA, default=defaults.get(CONF_RELAY_CAMERA, selected[0] if len(selected) == 1 else "")): selector.SelectSelector(selector.SelectSelectorConfig(options=camera_choices)),
+                    vol.Optional(CONF_RELAY_MICROPHONE, default=defaults.get(CONF_RELAY_MICROPHONE, False)): bool,
                 }
             ),
             errors=errors,

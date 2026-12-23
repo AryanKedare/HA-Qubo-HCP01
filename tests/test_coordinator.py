@@ -203,6 +203,28 @@ async def test_auth_failure_during_write_starts_reauth_without_retry(co, monkeyp
     assert write.await_count == 1
 
 
+async def test_privacy_closes_media_after_releasing_command_lock(co):
+    async def close():
+        assert not co._locks["cam"].locked()
+    stop = AsyncMock(side_effect=close)
+    co.media = SimpleNamespace(cameras={"cam": SimpleNamespace(async_stop_media=stop)})
+    await co.async_write("cam", "cameraFunction", "state", "disable")
+    stop.assert_awaited_once()
+
+
+async def test_control_error_exports_http_code_without_private_response(co, monkeypatch):
+    from qubopy.exceptions import QuboCommandError
+    write = AsyncMock(side_effect=QuboCommandError("HTTP 403 private-response-token"))
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_write_attribute", write)
+    with pytest.raises(HomeAssistantError, match="HTTP 403") as error:
+        await co.async_write("cam", "motionTracking", "enabled", "false")
+    assert "private-response-token" not in str(error.value)
+    assert co.last_control_error == {"operation": "attribute", "service": "motionTracking", "attribute": "enabled", "error": "QuboCommandError", "http_status": 403}
+    write.side_effect = None
+    await co.async_write("cam", "motionTracking", "enabled", "false")
+    assert co.last_control_error is None
+
+
 async def test_shutdown_cancels_coordinator_and_releases_leases_once(co, monkeypatch):
     base_shutdown = AsyncMock()
     monkeypatch.setattr("homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown", base_shutdown)

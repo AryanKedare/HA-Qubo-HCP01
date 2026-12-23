@@ -6,21 +6,25 @@ from time import monotonic
 
 import certifi
 
-from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.components.camera import Camera, CameraEntityCapabilities, CameraEntityFeature, WebRTCError
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import QuboConfigEntry
 from .entity import QuboEntity
-from .const import CONF_FORCE_HEVC
+from .const import CONF_FORCE_HEVC, CONF_RELAY_URL, CONF_RELAY_STREAM, CONF_RELAY_CAMERA, CONF_RELAY_MICROPHONE
 from .media import HevcBridge, video_output_mode
+from .relay import QuboRelayController
 from .state import as_bool
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(QuboCloudCamera(coordinator, key) for key in coordinator.devices)
+    async_add_entities(
+        (QuboRelayCamera if entry.options.get(CONF_RELAY_URL) and entry.options.get(CONF_RELAY_CAMERA) == key else QuboCloudCamera)(coordinator, key)
+        for key in coordinator.devices
+    )
 
 
 class QuboCloudCamera(QuboEntity, Camera):
@@ -55,6 +59,10 @@ class QuboCloudCamera(QuboEntity, Camera):
 
     async def async_turn_off(self) -> None:
         await self.coordinator.async_write(self.device_id, "cameraFunction", "state", "disable")
+        await self.async_stop_media()
+
+    async def async_stop_media(self) -> None:
+        """Stop the camera's media readers when privacy is enabled."""
         if self.stream:
             await self.stream.stop()
         if self._hevc_bridge:
@@ -70,20 +78,29 @@ class QuboCloudCamera(QuboEntity, Camera):
         )
 
     async def stream_source(self) -> str | None:
-        if self.force_hevc:
-            if self._hevc_bridge is None:
-                self._hevc_bridge = HevcBridge(
-                    self._ffmpeg_binary(),
-                    lambda: self.coordinator.async_stream_source(self.device_id),
-                    lambda source: self.coordinator.async_release_stream(self.device_id, source),
-                    h264_output=video_output_mode(self.coordinator.entry.options),
-                )
-            source = await self._hevc_bridge.async_start()
-        else:
-            source = await self.coordinator.async_stream_source(self.device_id)
+        if self._hevc_bridge is None:
+            entry = getattr(self.coordinator, "entry", None)
+            self._hevc_bridge = HevcBridge(
+                self._ffmpeg_binary(),
+                lambda: self.coordinator.async_stream_source(self.device_id),
+                lambda source: self.coordinator.async_release_stream(self.device_id, source),
+                h264_output=video_output_mode(entry.options if entry is not None else {}),
+                force_hevc=self.force_hevc,
+            )
+        source = await self._hevc_bridge.async_start()
         if source:
             self._last_source_refresh = monotonic()
         return source
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if media := getattr(self.coordinator, "media", None):
+            media.register_camera(self.device_id, self)
+
+    @property
+    def is_recording(self) -> bool:
+        media = getattr(self.coordinator, "media", None)
+        return media.state(self.device_id).recording if media is not None else False
 
     def _ffmpeg_binary(self) -> str:
         from homeassistant.components.ffmpeg import get_ffmpeg_manager
@@ -133,6 +150,8 @@ class QuboCloudCamera(QuboEntity, Camera):
                 self.stream.update_source(source)
 
     async def async_will_remove_from_hass(self) -> None:
+        if media := getattr(self.coordinator, "media", None):
+            media.unregister_camera(self.device_id)
         if self._source_task and not self._source_task.done():
             self._source_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -143,4 +162,55 @@ class QuboCloudCamera(QuboEntity, Camera):
         if self._hevc_bridge:
             await self._hevc_bridge.async_close()
             self._hevc_bridge = None
+        await super().async_will_remove_from_hass()
+
+
+class QuboRelayCamera(QuboCloudCamera):
+    """Native HA WebRTC for one explicitly configured, existing relay source."""
+
+    def __init__(self, coordinator, device_id: str) -> None:
+        super().__init__(coordinator, device_id)
+        self._relay: QuboRelayController | None = None
+        self._attr_camera_entity_capabilities = CameraEntityCapabilities(
+            two_way_audio=bool(coordinator.entry.options.get(CONF_RELAY_MICROPHONE, False))
+        )
+
+    def _controller(self) -> QuboRelayController:
+        if self._relay is None:
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            options = self.coordinator.entry.options
+            self._relay = QuboRelayController(
+                self.hass, async_get_clientsession(self.hass), options[CONF_RELAY_URL], options[CONF_RELAY_STREAM]
+            )
+        return self._relay
+
+    async def async_handle_async_webrtc_offer(self, offer_sdp, session_id, send_message) -> None:
+        if not self.is_on or not self.camera_state.available:
+            send_message(WebRTCError("qubo_camera_unavailable", "Camera unavailable or privacy enabled"))
+            return
+        await self._controller().async_handle_offer(
+            offer_sdp, session_id, send_message,
+            ice_servers=self.async_get_webrtc_client_configuration().configuration.ice_servers,
+        )
+
+    async def async_on_webrtc_candidate(self, session_id, candidate) -> None:
+        if self._relay is not None:
+            await self._relay.async_on_candidate(session_id, candidate)
+
+    @callback
+    def close_webrtc_session(self, session_id) -> None:
+        if self._relay is not None:
+            self._relay.close_session(session_id)
+
+    async def async_stop_media(self) -> None:
+        if self._relay is not None:
+            relay, self._relay = self._relay, None
+            await relay.async_close()
+        await super().async_stop_media()
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._relay is not None:
+            relay, self._relay = self._relay, None
+            await relay.async_close()
         await super().async_will_remove_from_hass()

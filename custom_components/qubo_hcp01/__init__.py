@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers import entity_registry as er
 
 from .auth import async_make_client
 from .const import PLATFORMS
@@ -35,7 +36,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry) -> bool
         await coordinator.async_shutdown()
         raise
     entry.runtime_data = coordinator
+    async_enable_supported_controls(hass, entry, coordinator.devices)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.media.start_setup()
     await coordinator.async_start_detections()
     return True
 
@@ -45,3 +48,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: QuboConfigEntry) -> boo
         await entry.runtime_data.async_shutdown()
         return True
     return False
+
+
+def async_enable_supported_controls(hass: HomeAssistant, entry: QuboConfigEntry, device_ids) -> None:
+    """Retire the integration's old hidden defaults while preserving user choice."""
+    registry = er.async_get(hass)
+    enabled_ids = {f"{key}_{suffix}" for key in device_ids for suffix in ("tracking", "reboot")}
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.unique_id in enabled_ids and entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION:
+            registry.async_update_entity(entity.entity_id, disabled_by=None)

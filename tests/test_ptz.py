@@ -97,7 +97,7 @@ def test_camera_must_be_known_active_for_motor_controls(camera_state):
     assert ptz_available(device(), camera_state) is False
 
 
-async def test_missing_handle_still_creates_all_four_motor_controls():
+async def test_missing_handle_creates_motor_controls_and_restart():
     dev = device()
     coordinator = SimpleNamespace(
         devices={dev.device_id: dev}, data={dev.device_id: state()},
@@ -108,18 +108,19 @@ async def test_missing_handle_still_creates_all_four_motor_controls():
         None, SimpleNamespace(runtime_data=coordinator),
         lambda values: entities.extend(values),
     )
-    assert {entity.command for entity in entities} == set(PTZ_COMMANDS)
+    assert {entity.command for entity in entities} == set(PTZ_COMMANDS) | {"reboot"}
     assert all(entity.available for entity in entities)
     left = next(entity for entity in entities if entity.command == "moveLeft")
     assert left.unique_id == "camera-uuid_moveLeft"
     await left.async_press()
     coordinator.async_command.assert_awaited_once_with("camera-uuid", "moveLeft")
     coordinator.data[dev.device_id] = state("disable")
-    assert all(not entity.available for entity in entities)
+    assert all(not entity.available for entity in entities if entity.command in PTZ_COMMANDS)
+    assert next(entity for entity in entities if entity.command == "reboot").available
 
 
-async def test_restart_retains_existing_handle_requirement_and_disabled_default():
-    dev = device(handle="camera-handle")
+async def test_restart_does_not_require_handle_and_starts_enabled():
+    dev = device()
     coordinator = SimpleNamespace(
         devices={dev.device_id: dev}, data={dev.device_id: state()}, last_update_success=True,
     )
@@ -129,5 +130,5 @@ async def test_restart_retains_existing_handle_requirement_and_disabled_default(
         lambda values: entities.extend(values),
     )
     restart = next(entity for entity in entities if entity.command == "reboot")
-    assert restart.entity_registry_enabled_default is False
+    assert restart.entity_registry_enabled_default is True
     assert len(entities) == 5

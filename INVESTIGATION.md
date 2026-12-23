@@ -58,19 +58,19 @@ The HCP01 privacy switch is backed by `cameraFunction.state`:
 
 This is corroborated by DEX method 29046, `utils/a.J0(Device)Z`, `classes3.dex`, code offset 3095544, which returns whether the selected attribute equals `disable`. Device settings code independently compares that value before dispatching its camera toggle. This resolves the ambiguity in the settings label. [APK-DEX-002]
 
-### Settings use two distinct PUT schemas
+### Current dashboard settings and dedicated privacy DTO
 
-The native HTTP dispatcher at VA `0x282178` maps method enum 2 to `RestClient::Connection::put`. `ControlMonitor::sendUpdateServiceAttribute` at `0xf6d2c` calls it with enum 2 and builds the following normal generic-setting request:
+The V2 dashboard calls `sendCameraGenericCommand` → `sendGenericAttributeState` at `0xf5cd4`. Its confirmed generic request is:
 
 ```text
-PUT /unit-entity-management/api/v1/sp/{sp}/units/{unit}/entities/{entity}/devices/{device}/shadow
+PUT /unit-entity-management/api/v1/sp/{sp}/units/{unit}/entities/{entity}/devices/{device}/shadow/attribute
 ```
 
 ```json
-{"service":"recordingConfig","attributes":{"LEDState":"disable"},"instanceId":0}
+{"serviceName":"recordingConfig","attributeName":"LEDState","attributeValue":"disable","instanceId":0}
 ```
 
-The service/attributes/instanceId keys are reconstructed from their static string initializers. The example uses a declared HCP01 attribute and illustrates the schema; it is not a recorded successful request. [APK-NATIVE generic attribute findings]
+Version 0.4.0 uses this flat four-field DTO. An earlier observation of `sendUpdateServiceAttribute` at `0xf6d2c` was accurate for that helper: PUT `/shadow` with `{service,attributes,instanceId}`. The subsequent caller trace shows it was not the V2 dashboard's setting path. [Current caller evidence](evidence/app-controls-0.4.0.md) supersedes the earlier implementation choice. Static construction is not an observed successful cloud request.
 
 `sendCameraFunctionState` at `0xf4b24` has its own PUT endpoint and a different body:
 
@@ -82,7 +82,7 @@ PUT /unit-entity-management/api/v1/sp/{sp}/units/{unit}/entities/{entity}/device
 {"serviceName":"cameraFunction","attributeName":"state","attributeValue":"disable"}
 ```
 
-Its native body omits `instanceId`. The integration uses these separate paths in `api.py`, while the existing client supplies authentication and renewal. It does not use the client's inferred generic attribute helper for all settings. [APK-NATIVE privacy findings]
+Its native body omits `instanceId`. Generic and privacy requests now use the same path with their distinct DTOs in `api.py`; the existing client supplies authentication and renewal. [APK-NATIVE privacy findings; APK-CONTROL-001]
 
 ### PTZ
 
@@ -124,9 +124,11 @@ The existing Qubo-Camera repository's v0.5.5 implementation selects a paired `Mo
 
 The camera follows HA's [camera entity API](https://contributors.home-assistant.io/core/entities/camera/) and [Stream integration](https://www.home-assistant.io/integrations/stream/). It initializes Camera explicitly, uses stream-generated stills, refreshes idle/failed cloud sources and cancels its tasks on removal. Stream TLS verification remains enabled using a trusted CA bundle. Stream options are passed through supported HA interfaces; no certificate checks are disabled. The stream transport and decoding have not been exercised with real media.
 
-Detection delivery uses polling, not realtime push. No persistent motion/occupancy boolean or guessed reset timer is created. Restart and the HCP01-hidden tracking setting start disabled. Arbitrary command JSON, removal, reset, formatting, credential changes and purchase operations are not exposed.
+Detection delivery uses authenticated TLS MQTT with history polling as fallback. No persistent motion/occupancy boolean or guessed reset timer is created. Version 0.4.0 enables supported Restart and Motion tracking entities and adds explicit Person/Motion mode switches, Intruder alarm response and Wi-Fi name. These declarations do not establish firmware support or plan entitlements. Arbitrary command JSON, removal, reset, formatting, credential changes and purchase operations are not exposed.
 
-## Original checklist and remaining work
+## Original investigation checklist
+
+This table preserves the initial static investigation scope. Current control, live-event, local-media and optional relay behavior is described in [FEATURES.md](FEATURES.md), with offline validation in [VALIDATION.md](VALIDATION.md). Local HA clips are implemented in 0.4.0; Qubo cloud/SD playback and the HCP01 speaker backend remain incomplete.
 
 | Investigation question | Status | What remains |
 | --- | --- | --- |
