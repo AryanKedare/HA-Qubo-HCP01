@@ -19,6 +19,8 @@ CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_QUALITY: Final = "quality"
 CONF_FORCE_HEVC: Final = "force_hevc"
 CONF_HARDWARE_H264: Final = "hardware_h264"
+CONF_H264_OUTPUT: Final = "h264_output"
+VIDEO_OUTPUTS: Final = ("original", "software", "pi4")
 
 DEFAULT_POLL_INTERVAL: Final = 60
 MIN_POLL_INTERVAL: Final = 30

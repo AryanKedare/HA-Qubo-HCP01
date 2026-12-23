@@ -86,18 +86,39 @@
     "step": {
       "init": {
         "title": "Camera settings",
-        "description": "Choose polling, video quality and the HEVC workaround for mislabeled HCP01 streams. Optional Pi 4 hardware H.264 output shares a 1080p/15 FPS stream with HA and Apple Home. After enabling it, select this camera as native H.264 in HomeKit Bridge. Turn that HomeKit selection off again before disabling this option.",
+        "description": "Choose polling, source quality and video output. H.264 output shares a 1080p/15 FPS stream with HA and Apple Home. Efficient software encoding works without a Pi hardware encoder. After enabling either H.264 output, select this camera as native H.264 in HomeKit Bridge. Unselect it there before returning to original HEVC.",
         "data": {
           "poll_interval": "Update interval in seconds (30\u2013300)",
           "quality": "Live video quality",
           "force_hevc": "Force H.265/HEVC (mislabeled HCP01 streams)",
-          "hardware_h264": "Pi 4 hardware H.264 output (experimental)"
+          "h264_output": "Video output"
         }
       }
     },
     "error": {
-      "hardware_h264_requires_hevc": "Enable Force H.265/HEVC before using Pi 4 hardware H.264 output.",
-      "hardware_h264_unavailable": "The hardware encoder was unavailable or failed its test inside Home Assistant. Leave this option off to keep the original stream."
+      "h264_requires_hevc": "Enable Force H.265/HEVC before selecting an H.264 output.",
+      "h264_binary_missing": "Home Assistant could not find its configured FFmpeg executable. The saved output was kept.",
+      "h264_encoder_missing": "This H.264 encoder is not included in HA's FFmpeg. Choose a different video output.",
+      "h264_device_unavailable": "HA Core could not find a usable hardware encoder device. Try Efficient software H.264, or keep the original output.",
+      "h264_permission_denied": "HA Core was denied access to the encoder or executable. Try Efficient software H.264, or keep the original output.",
+      "h264_device_busy": "The encoder was busy. Close camera viewers and retry, or choose Efficient software H.264.",
+      "h264_memory_unavailable": "The encoder could not allocate its video buffers. Try Efficient software H.264, or keep the original output.",
+      "h264_filters_unavailable": "HA's FFmpeg lacks the required synthetic input or video filter. The saved output was kept.",
+      "h264_encoder_failed": "The H.264 encoder failed. Download diagnostics and check video_preflight. The saved output was kept.",
+      "h264_timed_out": "The H.264 test timed out. Close camera viewers and retry, or keep the original output.",
+      "h264_invalid_video": "The encoder did not produce readable H.264 video. The saved output was kept.",
+      "h264_invalid_dimensions": "The encoded video was not 1920x1080. The saved output was kept.",
+      "h264_invalid_keyframes": "The encoded video failed its keyframe interval check. Try a different video output.",
+      "h264_missing_keyframe_headers": "A new viewer could not decode a later keyframe. Try Efficient software H.264, or keep the original output."
+    }
+  },
+  "selector": {
+    "h264_output": {
+      "options": {
+        "original": "Original HEVC (HomeKit transcodes)",
+        "software": "Efficient software H.264 (1080p/15 FPS)",
+        "pi4": "Pi 4 hardware H.264 (experimental)"
+      }
     }
   }
 }

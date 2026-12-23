@@ -49,6 +49,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
         self.event_history_status: dict[str, str] = {}
+        self.video_preflight: dict | None = None
         self.detection_listener: QuboDetectionListener | None = None
         self._closed = False
 

@@ -60,14 +60,14 @@ async def test_loopback_has_no_cloud_work_until_authenticated_consumer(monkeypat
     release.assert_not_awaited()
 
 
-@pytest.mark.parametrize("hardware", [False, True])
-async def test_http_bytes_are_remuxed_and_original_session_is_released(monkeypatch, hardware):
+@pytest.mark.parametrize("output", ["original", "pi4", "software"])
+async def test_http_bytes_are_remuxed_and_original_session_is_released(monkeypatch, output):
     source = LiveStreamUrl("rtsps://example.invalid/private-source", app_session_id="owned-session")
     process = SimpleNamespace(stdout=SimpleNamespace(read=AsyncMock(side_effect=[b"\x47" + bytes(187), b""])), returncode=0)
     execute = AsyncMock(return_value=process)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
     release = AsyncMock()
-    bridge = HevcBridge("ffmpeg", AsyncMock(return_value=source), release, hardware_h264=hardware)
+    bridge = HevcBridge("ffmpeg", AsyncMock(return_value=source), release, h264_output=output)
     url = await bridge.async_start()
     try:
         reader, writer = await connect(url)
@@ -78,7 +78,8 @@ async def test_http_bytes_are_remuxed_and_original_session_is_released(monkeypat
         argv = execute.await_args.args
         index = argv.index("-i")
         assert argv[index - 2:index] == ("-c:v", "hevc")
-        assert ("h264_v4l2m2m" in argv) is hardware
+        assert ("h264_v4l2m2m" in argv) is (output == "pi4")
+        assert ("libx264" in argv) is (output == "software")
         release.assert_awaited_once_with(source)
         assert release.await_args.args[0].app_session_id == "owned-session"
         writer.close()
