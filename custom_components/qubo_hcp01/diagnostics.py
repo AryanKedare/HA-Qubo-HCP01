@@ -11,7 +11,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     coordinator = entry.runtime_data
     listener = getattr(coordinator, "detection_listener", None)
     return {
-        "integration_version": "0.3.1",
+        "integration_version": "0.3.2",
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "cloud_read_success": coordinator.last_update_success,
         "live_detections": {

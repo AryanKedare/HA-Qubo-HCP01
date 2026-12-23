@@ -11,13 +11,13 @@ The integration is in `custom_components/qubo_hcp01` at the repository root.
 In Home Assistant's **Terminal & SSH** add-on, download and run the HCP01 installer:
 
 ```sh
-curl -fsSLo /config/install-qubo-hcp01.sh https://raw.githubusercontent.com/AryanKedare/Qubo-Camera/master/install-hcp01.sh
+curl -fsSLo /config/install-qubo-hcp01.sh https://raw.githubusercontent.com/AryanKedare/HA-Qubo-HCP01/master/install-hcp01.sh
 sh /config/install-qubo-hcp01.sh
 ```
 
 The installer stages the integration and backs up an existing folder under `/config/qubo_hcp01_backups/`. Restart Home Assistant after installation, then add **Qubo HCP01** in **Settings → Devices & services**. Re-run the same commands to update.
 
-For Container/Core with a different config mount, pass its absolute path: `sh install-qubo-hcp01.sh /path/to/ha/config`. To install from a reviewed local checkout, set `QUBO_SOURCE_DIR=/path/to/Qubo-Camera`. `QUBO_REF` can select an explicit Git ref; it defaults to `master`.
+For Container/Core with a different config mount, pass its absolute path: `sh install-qubo-hcp01.sh /path/to/ha/config`. To install from a reviewed local checkout, set `QUBO_SOURCE_DIR=/path/to/HA-Qubo-HCP01`. `QUBO_REF` can select an explicit Git ref; it defaults to `master`.
 
 For manual installation:
 
@@ -45,7 +45,7 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
-Version **0.3.1** fixes installation and CI for the repository root layout. The 0.3.0 feature update added the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
+Version **0.3.2** updates installer, blueprint and metadata links for `HA-Qubo-HCP01`. Version 0.3.1 fixed installation and CI for the repository root layout. The 0.3.0 feature update added the app's final cloud PTZ command envelope, live person/motion MQTT detections, a mobile notification blueprint and HomeKit motion-event linking. It includes your shared HEVC stream and v0.5.6 recovery changes. Follow the [feature setup guide](FEATURES.md) for controls, alerts and Apple HomeKit Secure Video. Live microphone talkback and Qubo recorded-video browsing remain unsupported.
 
 ## Included behavior
 

@@ -135,6 +135,6 @@ exit 2
         env["QUBO_REF"] = requested_ref
     result = subprocess.run(["sh", str(SCRIPT), str(config)], env=env, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert requested_url.read_text().strip() == f"https://codeload.github.com/AryanKedare/Qubo-Camera/tar.gz/{requested_ref or 'master'}"
+    assert requested_url.read_text().strip() == f"https://codeload.github.com/AryanKedare/HA-Qubo-HCP01/tar.gz/{requested_ref or 'master'}"
     assert (config / "custom_components/qubo_hcp01/media.py").is_file()
     assert_config_preserved(config)
