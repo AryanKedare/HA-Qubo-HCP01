@@ -58,7 +58,7 @@ if [ -n "${QUBO_SOURCE_DIR:-}" ]; then
   say "Using the selected local source."
 else
   ARCHIVE="$WORK_DIR/source.tar.gz"
-  URL="https://codeload.github.com/AryanKedare/Qubo-Camera/tar.gz/$REF"
+  URL="https://codeload.github.com/AryanKedare/HA-Qubo-HCP01/tar.gz/$REF"
   say "Downloading Qubo HCP01 ($REF)..."
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 -o "$ARCHIVE" "$URL" || die "Download failed."
