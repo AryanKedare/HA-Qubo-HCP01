@@ -475,9 +475,9 @@ async def test_options_defaults_and_input_bounds() -> None:
     options.context = {"source": "init"}
     result = await options.async_step_init()
     schema = result["data_schema"]
-    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "force_hevc": False}
+    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "force_hevc": False, "hardware_h264": False}
     assert schema({CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low"}) == {
-        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "force_hevc": False
+        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "force_hevc": False, "hardware_h264": False
     }
     assert schema({"force_hevc": True})["force_hevc"] is True
     for data in (
@@ -485,10 +485,47 @@ async def test_options_defaults_and_input_bounds() -> None:
         {CONF_POLL_INTERVAL: 301, CONF_QUALITY: "high"},
         {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "unknown"},
         {"force_hevc": "true"},
+        {"hardware_h264": "true"},
     ):
         with pytest.raises(vol.Invalid):
             schema(data)
     assert options.automatic_reload
+
+
+@pytest.mark.parametrize("enabled,was_enabled,force,works,error,checks", [
+    (True, False, True, True, None, 1),
+    (True, False, True, False, "hardware_h264_unavailable", 1),
+    (True, False, False, True, "hardware_h264_requires_hevc", 0),
+    (True, True, True, True, None, 0),
+    (False, True, False, True, None, 0),
+])
+async def test_hardware_option_checks_encoder_before_accepting(
+    monkeypatch, enabled, was_enabled, force, works, error, checks
+):
+    entry = make_entry(options={"force_hevc": True, "hardware_h264": was_enabled})
+    flow = flow_module.QuboHcp01ConfigFlow.async_get_options_flow(entry)
+    flow.hass = make_hass(entry)
+    flow.handler = entry.entry_id
+    flow.flow_id = "test-hardware-options"
+    flow.context = {"source": "init"}
+    probe = AsyncMock(return_value=works)
+    monkeypatch.setattr(flow_module, "async_check_hardware_h264", probe)
+    monkeypatch.setattr("homeassistant.components.ffmpeg.get_ffmpeg_manager", lambda _: SimpleNamespace(binary="test-ffmpeg"))
+    submitted = {"force_hevc": force, "hardware_h264": enabled, CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high"}
+    result = await flow.async_step_init(submitted)
+    if error:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"hardware_h264": error}
+        assert result["data_schema"]({}) == submitted
+    else:
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"] == submitted
+    assert probe.await_count == checks
+    if checks:
+        probe.assert_awaited_once_with("test-ffmpeg")
+    # A rejected check never saves/reloads anything or changes camera pairing.
+    assert flow.hass.config_entries.updates == []
+    assert flow.hass.config_entries.reloads == []
 
 
 @pytest.mark.asyncio

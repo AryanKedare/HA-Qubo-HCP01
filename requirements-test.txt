@@ -6,3 +6,5 @@ av==19.0.2
 numpy==2.3.2
 PyTurboJPEG==1.8.3
 paho-mqtt==2.1.0
+ha-ffmpeg==3.2.2
+imageio-ffmpeg==0.6.0

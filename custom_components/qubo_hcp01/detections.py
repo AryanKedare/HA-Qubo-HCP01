@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import inspect
 import logging
@@ -22,6 +23,7 @@ from .state import Detection, DetectionTracker, parse_mqtt_detection
 
 _LOGGER = logging.getLogger(__name__)
 _FRESHNESS = timedelta(minutes=5)
+_MAX_FUTURE_SKEW = timedelta(minutes=2)
 _RETRY_INITIAL = 5
 
 
@@ -62,6 +64,7 @@ class QuboDetectionListener:
         self._accept_after = datetime.now(timezone.utc)
         self.last_event_status = "waiting"
         self.events_received = 0
+        self.last_detection_clock_offset_seconds: float | None = None
         self.monitor_events_received = 0
         self.selected_camera_events_received = 0
         self.ignored_unit_events = 0
@@ -77,6 +80,7 @@ class QuboDetectionListener:
             "ignored_unit_events": self.ignored_unit_events,
             "ignored_device_events": self.ignored_device_events,
             "services": dict(self._service_counts),
+            "last_detection_clock_offset_seconds": self.last_detection_clock_offset_seconds,
             "last_selected_event": (
                 {**self._last_selected_event, "parameter_keys": list(self._last_selected_event["parameter_keys"])}
                 if self._last_selected_event is not None else None
@@ -243,15 +247,24 @@ class QuboDetectionListener:
         detection = parse_mqtt_detection(event, event.device_uuid)
         if detection is None:
             self.last_event_status = "unsupported_or_missing_timestamp"
+            self.last_detection_clock_offset_seconds = None
             return
         now = datetime.now(timezone.utc)
+        self.last_detection_clock_offset_seconds = round((detection.reported_at - now).total_seconds(), 3)
         if detection.reported_at <= self._accept_after or now - detection.reported_at > _FRESHNESS:
             self.last_event_status = "history_ignored"
             return
         if detection.reported_at > now:
-            self.last_event_status = "future_timestamp_ignored"
-            return
+            if detection.reported_at - now > _MAX_FUTURE_SKEW:
+                self.last_event_status = "future_timestamp_ignored"
+                return
+            # A small camera/broker clock lead must not discard a live alert.
+            # Normalize delivery time while retaining the original identity for
+            # duplicate suppression across MQTT and later REST history.
+            detection = replace(detection, reported_at=now)
         events = self._trackers[event.device_uuid].consume_live(detection)
-        self.last_event_status = "received" if events else "duplicate_ignored"
+        self.last_event_status = (
+            "received_clock_adjusted" if self.last_detection_clock_offset_seconds > 0 else "received"
+        ) if events else "duplicate_ignored"
         if events:
             self._on_update(event.device_uuid, events)

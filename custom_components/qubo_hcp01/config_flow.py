@@ -23,6 +23,7 @@ from qubopy.exceptions import QuboAuthError, QuboConnectionError, QuboError
 import voluptuous as vol
 
 from .auth import token_data
+from .media import async_check_hardware_h264
 from .state import supported_model
 from .const import (
     AUTH_TIMEOUT,
@@ -31,6 +32,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_QUALITY,
     CONF_FORCE_HEVC,
+    CONF_HARDWARE_H264,
     CONF_REFRESH_TOKEN,
     CONF_USER_UUID,
     DEFAULT_POLL_INTERVAL,
@@ -364,15 +366,26 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the supported settings."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            if user_input.get(CONF_HARDWARE_H264, False):
+                if not user_input.get(CONF_FORCE_HEVC, False):
+                    errors[CONF_HARDWARE_H264] = "hardware_h264_requires_hevc"
+                elif not self.config_entry.options.get(CONF_HARDWARE_H264, False):
+                    from homeassistant.components.ffmpeg import get_ffmpeg_manager
+
+                    if not await async_check_hardware_h264(get_ffmpeg_manager(self.hass).binary):
+                        errors[CONF_HARDWARE_H264] = "hardware_h264_unavailable"
+            if not errors:
+                return self.async_create_entry(title="", data=user_input)
+        defaults = user_input if user_input is not None else self.config_entry.options
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Required(
                         CONF_POLL_INTERVAL,
-                        default=self.config_entry.options.get(
+                        default=defaults.get(
                             CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL
                         ),
                     ): vol.All(
@@ -381,12 +394,17 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
                     ),
                     vol.Required(
                         CONF_QUALITY,
-                        default=self.config_entry.options.get(CONF_QUALITY, DEFAULT_QUALITY),
+                        default=defaults.get(CONF_QUALITY, DEFAULT_QUALITY),
                     ): vol.In(STREAM_QUALITIES),
                     vol.Optional(
                         CONF_FORCE_HEVC,
-                        default=self.config_entry.options.get(CONF_FORCE_HEVC, False),
+                        default=defaults.get(CONF_FORCE_HEVC, False),
+                    ): bool,
+                    vol.Optional(
+                        CONF_HARDWARE_H264,
+                        default=defaults.get(CONF_HARDWARE_H264, False),
                     ): bool,
                 }
             ),
+            errors=errors,
         )

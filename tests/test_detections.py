@@ -12,6 +12,7 @@ from qubopy.exceptions import QuboConnectionError
 from homeassistant.components.event import EventDeviceClass
 
 from custom_components.qubo_hcp01 import detections
+from custom_components.qubo_hcp01 import state as state_module
 from custom_components.qubo_hcp01.event import QuboDetectionEvent
 from custom_components.qubo_hcp01.state import CameraState, DetectionTracker, parse_mqtt_detection
 
@@ -52,6 +53,50 @@ def test_fresh_selected_person_push_is_delivered_once_with_no_startup_baseline()
     }]
     assert tracker.consume(history, "cam") == ()
     assert tracker.consume(history, "cam") == ()
+
+
+@pytest.mark.parametrize("seconds", [0.25, 1, 15, 119, 120])
+def test_small_future_clock_skew_delivers_once_with_original_identity(monkeypatch, seconds):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(detections, "datetime", Clock)
+    listener, tracker, updated = adapter()
+    event = mqtt_event(when=now + timedelta(seconds=seconds))
+    original = parse_mqtt_detection(event, "cam")
+    listener._handle_event(event)
+    assert listener.last_event_status == "received_clock_adjusted"
+    assert updated.call_count == 1
+    delivered = updated.call_args.args[1][0]
+    assert delivered.kind == "person"
+    assert delivered.reported_at == now
+    assert delivered.identity == original.identity
+    assert listener.diagnostic_data()["last_detection_clock_offset_seconds"] == seconds
+    # A second arrival may have a different receipt time, but the ID is stable.
+    listener._handle_event(event)
+    assert updated.call_count == 1
+    assert listener.last_event_status == "duplicate_ignored"
+    # Once wall-clock time catches up, neither transport may replay that ID.
+    now += timedelta(seconds=seconds + 1)
+    monkeypatch.setattr(state_module, "datetime", Clock)
+    assert tracker.consume_live(original) == ()
+    history = [{
+        "deviceUUID": "cam", "serviceName": "recordingControl", "timestamp": event.timestamp,
+        "eventJSON": {"stateChanged": event.parameters},
+    }]
+    assert tracker.consume(history, "cam") == ()
+    assert tracker.consume(history, "cam") == ()
+
+
+@pytest.mark.parametrize("seconds", [121, 3600, 19800])
+def test_large_future_clock_skew_is_still_rejected_and_measured(seconds):
+    listener, _, updated = adapter()
+    listener._handle_event(mqtt_event(when=datetime.now(timezone.utc) + timedelta(seconds=seconds)))
+    updated.assert_not_called()
+    assert listener.last_event_status == "future_timestamp_ignored"
+    assert abs(listener.diagnostic_data()["last_detection_clock_offset_seconds"] - seconds) < 1
 
 
 @pytest.mark.parametrize("event", [
