@@ -89,7 +89,7 @@ def test_record_stop_is_not_a_positive_motion_event():
 def test_history_is_not_replayed_and_same_event_is_deduplicated():
     tracker = DetectionTracker()
     now = datetime.now(timezone.utc)
-    tracker._watermark = now - timedelta(minutes=2)
+    tracker._watermark = now - timedelta(seconds=2)
     first = make_event((now - timedelta(minutes=1)).isoformat())
     assert tracker.consume([first], "cam") == ()
     fresh = make_event(now.isoformat(), cause="PERSON_DETECTED")
@@ -98,6 +98,38 @@ def test_history_is_not_replayed_and_same_event_is_deduplicated():
     assert tracker.consume([first, fresh], "cam") == ()
     future = make_event((now + timedelta(days=1)).isoformat())
     assert tracker.consume([future], "cam") == ()
+
+
+def native_event(when, cause="PERSON_DETECTED", record="start", device="cam", nested=False):
+    changed = {"cause": cause, "record": record}
+    return {"deviceUUID": device, "timestamp": when, "services": {
+        "recordingControl": {"instanceId": "0", "events": {
+            "stateChanged": {"parameters": changed} if nested else changed,
+        }},
+    }}
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_native_history_service_rows_decode_and_share_mqtt_identity(nested):
+    now = datetime.now(timezone.utc).isoformat()
+    event = parse_detection(native_event(now, nested=nested), "cam")
+    assert event.kind == "person"
+    assert event.identity == parse_detection(make_event(now, cause="PERSON_DETECTED"), "cam").identity
+    assert parse_detection(native_event(now, record="stop", nested=nested), "cam") is None
+    assert parse_detection(native_event(now, device="other", nested=nested), "cam") is None
+    assert parse_detection(native_event(now, cause="STREAM_STARTED", nested=nested), "cam") is None
+
+
+def test_first_history_poll_delivers_new_events_without_replaying_pre_startup_rows():
+    now = datetime.now(timezone.utc)
+    tracker = DetectionTracker()
+    tracker._watermark = now - timedelta(seconds=5)
+    old = native_event((now - timedelta(minutes=2)).isoformat())
+    fresh = native_event(now.isoformat())
+    events = tracker.consume([old, fresh], "cam")
+    assert len(events) == 1 and events[0].kind == "person"
+    assert tracker.consume([old, fresh], "cam") == ()
+    assert tracker.consume_live(events[0]) == ()
 
 
 @pytest.mark.parametrize("bad", [None, "not-a-date", "2026-01-01T10:00:00", -3, float("nan"), True])

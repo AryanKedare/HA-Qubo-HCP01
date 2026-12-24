@@ -20,7 +20,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .auth import async_persist_tokens
-from .api import async_reboot_camera, async_write_attribute
+from .api import async_fetch_event_history, async_reboot_camera, async_write_attribute
 from .recordings import QuboMediaRecorder
 from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, DOMAIN
 from .detections import QuboDetectionListener
@@ -51,6 +51,9 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
         self.event_history_status: dict[str, str] = {}
+        self.event_history_http_status: dict[str, int | None] = {}
+        self.event_history_records: dict[str, int | None] = {}
+        self.event_history_events_emitted: dict[str, int] = {}
         self.video_preflight: dict | None = None
         self.last_control_error: dict | None = None
         self.media = QuboMediaRecorder(hass, self, entry)
@@ -113,38 +116,42 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             except (QuboError, TimeoutError, ValueError, TypeError):
                 old = (self.data or {}).get(key, CameraState())
                 result[key] = CameraState(attributes=old.attributes, available=False)
-        # The unit-scoped OOI route has a GET annotation in the APK. No guessed
-        # time-range or pagination parameters are sent. Poll only for enabled
-        # detection entities, and never turn a historical event into a latch.
-        event_units: dict[str, list[str]] = {}
+        # The native dashboard uses device-bound /event-history, with explicit
+        # millisecond bounds. Poll only for enabled detection entities. Each
+        # tracker rejects events from before its startup and suppresses repeats.
+        event_devices: set[str] = set()
         for item in self.async_contexts():
             if not isinstance(item, tuple) or len(item) != 2:
                 continue
             key, context = item
             if context == "detection" and key in self.devices:
-                event_units.setdefault(self.devices[key].unit_id, []).append(key)
-        for unit_id, device_ids in event_units.items():
+                event_devices.add(key)
+        for key in sorted(event_devices):
             try:
                 async with asyncio.timeout(30):
-                    records = await self.client.get_ooi_events(unit_id)
-                for key in device_ids:
-                    events = self._detection_trackers[key].consume(records, key)
-                    result[key] = replace(result[key], detections=events)
-                    self.events_available[key] = True
-                    self.event_history_status[key] = "ok"
-                    if events:
-                        # History and MQTT share identities. Deliver these now:
-                        # an unrelated shadow failure must not discard an event
-                        # that would then be considered a duplicate live push.
-                        self._async_detection_update(key, events)
+                    records = await async_fetch_event_history(self.client, self.devices[key])
+                events = self._detection_trackers[key].consume(records, key)
+                result[key] = replace(result[key], detections=events)
+                self.events_available[key] = True
+                self.event_history_status[key] = "ok"
+                self.event_history_http_status[key] = None
+                self.event_history_records[key] = len(records)
+                self.event_history_events_emitted[key] = self.event_history_events_emitted.get(key, 0) + len(events)
+                if events:
+                    # Preserve a history event even if another shadow read
+                    # fails; MQTT and REST share its original identity.
+                    self._async_detection_update(key, events)
             except QuboAuthError as err:
-                for key in device_ids:
-                    self.event_history_status[key] = "authentication_required"
+                self.event_history_status[key] = "authentication_required"
+                self.event_history_http_status[key] = None
+                self.event_history_records[key] = None
                 raise ConfigEntryAuthFailed("Qubo session expired; sign in again") from err
             except (QuboError, TimeoutError, ValueError, TypeError) as err:
-                for key in device_ids:
-                    self.events_available[key] = False
-                    self.event_history_status[key] = type(err).__name__
+                self.events_available[key] = False
+                self.event_history_status[key] = type(err).__name__
+                match = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
+                self.event_history_http_status[key] = int(match[1]) if match else None
+                self.event_history_records[key] = None
         async_persist_tokens(self.hass, self.entry, self.client.auth)
         if not result or not any(state.available for state in result.values()):
             raise UpdateFailed("Could not read the selected HCP01 camera state")

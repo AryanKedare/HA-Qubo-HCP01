@@ -1,6 +1,6 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The owner reports working Home Assistant viewing and person/motion events. New controls and recording behavior still require per-feature camera verification. Version **0.4.0** is tested against Home Assistant **2026.12.3**.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The owner reports working Home Assistant viewing and person/motion events. New controls and recording behavior still require per-feature camera verification. Version **0.4.1** is tested against Home Assistant **2026.12.3**. The latest owner diagnostics show a missing live detection feed; 0.4.1 repairs the app-native history fallback and needs a fresh camera test.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
@@ -45,6 +45,8 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
+Version **0.4.1** repairs the event-history fallback for cameras whose MQTT connection carries stream/status traffic without detection events. It uses the app's native device/time-filtered history request, parses its service-event rows and delivers new events from the first successful poll. Polling alerts can take one configured interval (60 seconds by default); this does not add image recognition to HA. See [the request evidence](evidence/event-history-0.4.1.md).
+
 Version **0.4.0** corrects the dashboard's device-setting request format, adds Person/Motion detection and Intruder alarm switches, enables supported Motion tracking and Restart controls, and shows the camera's Wi-Fi name. New detection clips save locally by default for **30 seconds**, with configurable duration and a per-camera switch. Record clip and Capture snapshot buttons save to HA's authenticated Media browser. Integration-owned clips and snapshots expire after **five days**; cleanup runs at startup and hourly. See [local recording setup](FEATURES.md#local-clips-and-snapshots).
 
 Version **0.3.5** added efficient software H.264 output and specific encoder failure diagnostics. Version **0.3.4** added bounded clock-offset tolerance for live detections. Follow the [feature setup guide](FEATURES.md) for controls, alerts, Apple HomeKit Secure Video and the optional relay adapter. With only HA OS installed, HCP01 microphone talkback remains incomplete: a verified speaker backend is still required. Qubo's stored-video browser is not implemented.
@@ -59,7 +61,7 @@ Version **0.3.5** added efficient software H.264 output and specific encoder fai
 | Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
 | Recording indicator | Switch when the camera reports `recordingConfig.LEDState`. |
 | Pan/tilt | Four directional buttons using the app's `moveUp/Down/Left/Right` commands; uses the app's final cloud command envelope and discovered unit/entity binding. |
-| Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the OOI history poll as fallback. Startup history and duplicate events are suppressed. The person-alert blueprint supports a primary phone and multiple additional phones. |
+| Motion/person detections | HA motion event entity from live authenticated TLS MQTT, with the native event-history poll as fallback. Startup history and duplicate events are suppressed. The person-alert blueprint supports a primary phone and multiple additional phones. |
 | Night vision, rotation, recording triggers, Qubo notifications | Selectors appear only when explicit runtime enum options are present. Reported values can also appear as diagnostic sensors. |
 | Person/Motion settings | Mutually exclusive camera trigger switches using the app's single reported mode; separate from HA notifications and local recording. |
 | Motion tracking | Enabled by default when reported; writes the app's `true`/`false` values. Upgrades enable entities hidden by the integration, preserving user-disabled entities. |

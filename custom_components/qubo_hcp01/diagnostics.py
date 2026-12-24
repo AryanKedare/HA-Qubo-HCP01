@@ -13,7 +13,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     listener = getattr(coordinator, "detection_listener", None)
     media = getattr(coordinator, "media", None)
     return {
-        "integration_version": "0.4.0",
+        "integration_version": "0.4.1",
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "hardware_h264": video_output_mode(entry.options) == "pi4",
         "h264_output": video_output_mode(entry.options),
@@ -42,6 +42,9 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
                 "pan_tilt_available": ptz_available(device, coordinator.data[key]),
                 "event_history_available": coordinator.events_available.get(key, False),
                 "event_history_status": coordinator.event_history_status.get(key, "not_requested"),
+                "event_history_http_status": getattr(coordinator, "event_history_http_status", {}).get(key),
+                "event_history_records": getattr(coordinator, "event_history_records", {}).get(key),
+                "event_history_events_emitted": getattr(coordinator, "event_history_events_emitted", {}).get(key, 0),
                 "has_paired_stream_identity": key in coordinator.stream_user_app_ids,
                 "recording_enabled": media.enabled_for(key) if media is not None else False,
                 "recording_status": media.state(key).status if media is not None else "not_started",

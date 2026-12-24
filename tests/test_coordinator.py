@@ -55,6 +55,9 @@ def co(monkeypatch):
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
     result.event_history_status = {}
+    result.event_history_http_status = {}
+    result.event_history_records = {}
+    result.event_history_events_emitted = {}
     result._closed = False
     result.async_request_refresh = AsyncMock()
     return result
@@ -86,33 +89,62 @@ async def test_live_person_does_not_turn_a_failed_shadow_read_into_success(co):
     assert co.data["cam"].detections == (event,)
 
 
-async def test_history_detection_is_not_lost_when_shadow_failure_rejects_poll(co):
+async def test_history_detection_is_not_lost_when_shadow_failure_rejects_poll(co, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
     co.devices["cam"].refresh.side_effect = TimeoutError()
     co.async_contexts = lambda: [("cam", "detection")]
     co.async_update_listeners = Mock()
     tracker = co._detection_trackers["cam"]
-    tracker._initialized = True
     tracker._watermark = datetime.now(timezone.utc) - timedelta(minutes=1)
-    co.client.get_ooi_events = AsyncMock(return_value=[{
+    history = AsyncMock(return_value=[{
         "deviceUUID": "cam", "serviceName": "recordingControl",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "eventJSON": {"stateChanged": {"record": "start", "cause": "PERSON_DETECTED"}},
     }])
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_fetch_event_history", history)
     with pytest.raises(UpdateFailed):
         await co._async_update_data()
     assert co.data["cam"].detections[0].kind == "person"
     co.async_update_listeners.assert_called_once()
+    history.assert_awaited_once_with(co.client, co.devices["cam"])
+    assert co.event_history_events_emitted["cam"] == 1
 
 
-async def test_history_failure_diagnostics_export_only_error_class(co):
+async def test_history_failure_diagnostics_export_only_error_class(co, monkeypatch):
     co.async_contexts = lambda: [("cam", "detection")]
-    co.client.get_ooi_events = AsyncMock(side_effect=QuboConnectionError("private-response-token"))
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_fetch_event_history", AsyncMock(side_effect=QuboConnectionError("HTTP 403 private-response-token")))
     result = await co._async_update_data()
     assert result["cam"].available
     assert co.events_available["cam"] is False
     assert co.event_history_status["cam"] == "QuboConnectionError"
+    assert co.event_history_http_status["cam"] == 403
+    assert co.event_history_records["cam"] is None
+
+
+async def test_native_history_recovers_a_person_when_mqtt_has_only_stream_events(co, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    co.async_contexts = lambda: [("cam", "detection")]
+    co.async_update_listeners = Mock()
+    co._detection_trackers["cam"]._watermark = datetime.now(timezone.utc) - timedelta(seconds=1)
+    row = {"deviceUUID": "cam", "timestamp": datetime.now(timezone.utc).isoformat(), "services": {
+        "recordingControl": {"instanceId": "0", "events": {"stateChanged": {"cause": "PERSON_DETECTED", "record": "start"}}},
+    }}
+    history = AsyncMock(return_value=[row])
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_fetch_event_history", history)
+    media = co.media = SimpleNamespace(on_detections=Mock())
+    result = await co._async_update_data()
+    assert result["cam"].detections[0].kind == "person"
+    assert co.event_history_status["cam"] == "ok"
+    assert co.event_history_records["cam"] == 1
+    assert co.event_history_events_emitted["cam"] == 1
+    co.async_update_listeners.assert_called_once()
+    media.on_detections.assert_called_once()
+    # A subsequent overlapping history response cannot repeat notifications or clips.
+    await co._async_update_data()
+    media.on_detections.assert_called_once()
+    assert co.event_history_events_emitted["cam"] == 1
 
 
 async def test_ptz_coordinator_uses_cloud_wrapper_without_a_camera_handle(co):

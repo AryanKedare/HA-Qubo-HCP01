@@ -171,12 +171,18 @@ def event_timestamp(value: Any) -> datetime | None:
 
 
 def parse_detection(record: Any, device_id: str) -> Detection | None:
-    """Decode the RawEvent shape used by the APK; do not infer other schemas."""
+    """Decode native service-event rows and the app's flattened RawEvent."""
     if not isinstance(record, dict) or record.get("deviceUUID") != device_id:
         return None
-    if record.get("serviceName") != "recordingControl":
-        return None
-    payload = record.get("eventJSON")
+    if isinstance(services := record.get("services"), dict):
+        recording = services.get("recordingControl")
+        if not isinstance(recording, dict):
+            return None
+        payload = recording.get("events")
+    else:
+        if record.get("serviceName") != "recordingControl":
+            return None
+        payload = record.get("eventJSON")
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
@@ -206,6 +212,8 @@ def parse_mqtt_detection(event: Any, device_id: str) -> Detection | None:
 
 
 def _detection_from_parameters(device_id: str, timestamp_value: Any, changed: dict[str, Any]) -> Detection | None:
+    if isinstance(parameters := changed.get("parameters"), dict):
+        changed = parameters
     if str(changed.get("record", "")).strip().lower() == "stop":
         return None
     cause = changed.get("cause")
@@ -221,21 +229,18 @@ def _detection_from_parameters(device_id: str, timestamp_value: Any, changed: di
 class DetectionTracker:
     """Share deduplication between REST history and live MQTT telemetry.
 
-    The first REST response establishes a baseline. Live events newer than this
-    tracker's startup can fire immediately, including before that baseline.
+    Events newer than this tracker's startup can fire immediately, including
+    those in the first REST response. Older startup history is never replayed.
     A bounded identity window permits out-of-order delivery without replays.
     """
 
     def __init__(self) -> None:
         self._seen: dict[tuple[str, str, str], datetime] = {}
-        self._initialized = False
         self._watermark = datetime.now(timezone.utc)
 
     def consume(self, records: list[Any], device_id: str) -> tuple[Detection, ...]:
         candidates = [event for record in records if (event := parse_detection(record, device_id))]
-        result = self._consume(candidates, emit=self._initialized)
-        self._initialized = True
-        return result
+        return self._consume(candidates, emit=True)
 
     def consume_live(self, event: Detection) -> tuple[Detection, ...]:
         """Emit a fresh push without treating the first push as REST history."""

@@ -1,7 +1,7 @@
 """Standalone tests require only the local-tool requirements, never HA."""
 
 from contextlib import redirect_stdout
-from datetime import datetime
+from datetime import datetime, timezone
 import http.client
 import importlib.util
 import io
@@ -98,6 +98,19 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 class AsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_event_watch_uses_native_history_and_delivers_a_fresh_first_poll(self):
+        async def response(*args, **kwargs):
+            return [{"deviceUUID": "camera-uuid", "timestamp": datetime.now(timezone.utc).isoformat(), "services": {
+                "recordingControl": {"instanceId": "0", "events": {"stateChanged": {"cause": "PERSON_DETECTED", "record": "start"}}},
+            }}]
+        client = SimpleNamespace(sp_id="sp", request=AsyncMock(side_effect=response))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            await probe.watch_events(client, camera(), 0.01)
+        client.request.assert_awaited_once()
+        self.assertEqual(client.request.await_args.args, ("GET", "/control-monitor/api/v1/sp/sp/event-history"))
+        self.assertIn('"event": "person"', output.getvalue())
+
     async def test_privacy_uses_shared_native_endpoint_and_reads_after_write(self):
         client = SimpleNamespace(sp_id="sp", request=AsyncMock())
         device = camera("disable")

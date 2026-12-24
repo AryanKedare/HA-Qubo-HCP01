@@ -77,3 +77,9 @@ The repository's HCP01 workflow runs this suite from the repository root. The Va
 ## Multi-phone blueprint follow-up
 
 Six notification blueprint checks passed locally against the same HA 2026.12.3 runtime. They cover manual actions with/without an entity name, the original single-phone saved input, multiple additional phones, duplicate suppression and continued attempts after either the primary or an additional phone fails. The fan-out cases run HA's actual script engine and service-target template renderer with fake outbound notification handlers. No real notification was sent. The update preserves the existing `phone` input and adds optional `additional_phones`; users re-import the blueprint and edit their automation without reinstalling the integration.
+
+## Native event-history repair (0.4.1)
+
+The full local HA suite passed **330 tests**, and the HA-free standalone suite passed **13 tests**. The history cases verify the exact native GET route/query, millisecond dates, response and binding guards, native service-event rows, fresh delivery from the first history poll, preserved old-event/duplicate suppression, and coordinator delivery to local recording when live MQTT supplies no detections. Failure diagnostics retain only error class and HTTP status. Standalone event watching now uses the same normal API helper, with a first-poll regression check.
+
+The owner's latest 0.4.0 diagnostics supersede the earlier event-success report for this test: 761 selected monitor events contained only stream/status traffic, zero recording events, and the OOI fallback failed. The new history request has not been exercised against their account or camera. Static construction and synthetic fixtures do not establish current-cloud acceptance or live notification delivery.
