@@ -58,7 +58,7 @@ The HCP01 privacy switch is backed by `cameraFunction.state`:
 
 This is corroborated by DEX method 29046, `utils/a.J0(Device)Z`, `classes3.dex`, code offset 3095544, which returns whether the selected attribute equals `disable`. Device settings code independently compares that value before dispatching its camera toggle. This resolves the ambiguity in the settings label. [APK-DEX-002]
 
-### Current dashboard settings and dedicated privacy DTO
+### Current dashboard settings and privacy request
 
 The V2 dashboard calls `sendCameraGenericCommand` → `sendGenericAttributeState` at `0xf5cd4`. Its confirmed generic request is:
 
@@ -72,17 +72,17 @@ PUT /unit-entity-management/api/v1/sp/{sp}/units/{unit}/entities/{entity}/device
 
 Version 0.4.0 uses this flat four-field DTO. An earlier observation of `sendUpdateServiceAttribute` at `0xf6d2c` was accurate for that helper: PUT `/shadow` with `{service,attributes,instanceId}`. The subsequent caller trace shows it was not the V2 dashboard's setting path. [Current caller evidence](evidence/app-controls-0.4.0.md) supersedes the earlier implementation choice. Static construction is not an observed successful cloud request.
 
-`sendCameraFunctionState` at `0xf4b24` has its own PUT endpoint and a different body:
+`sendCameraFunctionState` at `0xf4b24` has a dedicated helper but uses the same four-field PUT body:
 
 ```text
 PUT /unit-entity-management/api/v1/sp/{sp}/units/{unit}/entities/{entity}/devices/{device}/shadow/attribute
 ```
 
 ```json
-{"serviceName":"cameraFunction","attributeName":"state","attributeValue":"disable"}
+{"serviceName":"cameraFunction","attributeName":"state","attributeValue":"disable","instanceId":0}
 ```
 
-Its native body omits `instanceId`. Generic and privacy requests now use the same path with their distinct DTOs in `api.py`; the existing client supplies authentication and renewal. [APK-NATIVE privacy findings; APK-CONTROL-001]
+The earlier privacy reconstruction stopped before the final field assignment. Instructions `0xf4de8–0xf4e08`, after both boolean branches join, serialize the integer argument under `instanceId`. DEX caller `i6/m5.S6` passes zero. Version 0.4.2 restores this field after the owner's HTTP 400 report; generic and privacy writes now share the four-field DTO in `api.py`. The existing client supplies authentication and renewal. [Privacy correction](evidence/privacy-0.4.2.md).
 
 ### PTZ
 

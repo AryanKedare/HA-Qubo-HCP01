@@ -1,0 +1,236 @@
+{
+  "kind": "privacy-request-correction",
+  "source_apk_sha256": "17cf702e67cfa9c0dfa3c12d5b1c1bc8ae7cf79af24cc26c1f0f8177f454e87b",
+  "source_library_sha256": "62b41717f923d2f6f40325bd5b349f2e6b8cc8c864fbffa8121b4f9ef08f3fb9",
+  "rea_parent_evidence_id": "ev_6108a33ab9de43ed278e6735a531634bd69a6cf47cc72779b0481fafc43c0ab9",
+  "rea_assembly_evidence_id": "ev_f3aafabfddc7b1de43b04cea6873ab9390f703e08fd57d64a6902d7c159f4e12",
+  "native_elf_symbol_entry": "0xf4b24",
+  "hopper_containing_procedure_address": "0xf4848",
+  "native_assembly": [
+    "0xf4b4c: mov w24, w5",
+    "0xf4b58: mov w25, w4",
+    "0xf4dd4: mov x0, x25",
+    "0xf4de8: add x0, sp, #0x2c0",
+    "0xf4dec: mov w1, w24",
+    "0xf4df0: bl sub_4181b0",
+    "0xf4df4: adrp x1, #0x43f000",
+    "0xf4df8: add x1, x1, #0x0",
+    "0xf4dfc: sub x0, fp, #0x40",
+    "0xf4e00: bl sub_417e50",
+    "0xf4e04: add x1, sp, #0x2c0",
+    "0xf4e08: bl sub_417d90",
+    "0xf4e0c: add x0, sp, #0x2c0",
+    "0xf4e10: add x24, sp, #0x258",
+    "0xf4e14: bl sub_417da0",
+    "0xf4e40: add x8, sp, #0x288",
+    "0xf4e44: sub x0, fp, #0x40",
+    "0xf4e48: bl sub_417e00",
+    "0xf4da0: adrp x1, #0x422000",
+    "0xf4cd4: tbz w25, 0x0, loc_f4da0"
+  ],
+  "instance_id_key_initializer": [
+    {
+      "global_address": "0x43f000",
+      "value": "instanceId",
+      "evidence": "Initializer copies rodata 0x5c634 first8 bytes instance + immediate Id suffix; SSO length10."
+    }
+  ],
+  "direct_dex_caller": {
+    "dex": "classes2.dex",
+    "method": {
+      "index": 49376,
+      "class": "Li6/m5;",
+      "name": "S6",
+      "return": "V",
+      "parameters": [
+        "Li6/m5;",
+        "Lcom/hero/iot/model/Device;",
+        "Ljava/lang/Boolean;",
+        "Ljg/q;"
+      ],
+      "id_offset": 1104312,
+      "flags": 4105,
+      "kind": "direct",
+      "code_offset": 5673548
+    },
+    "sites": [
+      {
+        "call": {
+          "pc": 20,
+          "file_offset": 5673604,
+          "opcode": 113,
+          "raw_words": [
+            20849,
+            23544,
+            17154
+          ],
+          "kind": "call",
+          "index": 23544,
+          "target": "Lcom/hero/iot/controller/ControlMonitor;->sendCameraFunctionCommand(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZI)Lcom/hero/iot/utils/ResponseStatus;"
+        },
+        "context": [
+          {
+            "pc": 0,
+            "file_offset": 5673564,
+            "opcode": 110,
+            "raw_words": [
+              4206,
+              51537,
+              2
+            ],
+            "kind": "call",
+            "index": 51537,
+            "target": "Ljava/lang/Object;->getClass()Ljava/lang/Class;"
+          },
+          {
+            "pc": 3,
+            "file_offset": 5673570,
+            "opcode": 110,
+            "raw_words": [
+              4206,
+              24840,
+              3
+            ],
+            "kind": "call",
+            "index": 24840,
+            "target": "Lcom/hero/iot/model/Device;->getUUID()Ljava/lang/String;"
+          },
+          {
+            "pc": 6,
+            "file_offset": 5673576,
+            "opcode": 12,
+            "raw_words": [
+              524
+            ]
+          },
+          {
+            "pc": 7,
+            "file_offset": 5673578,
+            "opcode": 110,
+            "raw_words": [
+              4206,
+              24842,
+              3
+            ],
+            "kind": "call",
+            "index": 24842,
+            "target": "Lcom/hero/iot/model/Device;->getUnitUUID()Ljava/lang/String;"
+          },
+          {
+            "pc": 10,
+            "file_offset": 5673584,
+            "opcode": 12,
+            "raw_words": [
+              12
+            ]
+          },
+          {
+            "pc": 11,
+            "file_offset": 5673586,
+            "opcode": 110,
+            "raw_words": [
+              4206,
+              24818,
+              3
+            ],
+            "kind": "call",
+            "index": 24818,
+            "target": "Lcom/hero/iot/model/Device;->getEntityUUID()Ljava/lang/String;"
+          },
+          {
+            "pc": 14,
+            "file_offset": 5673592,
+            "opcode": 12,
+            "raw_words": [
+              780
+            ]
+          },
+          {
+            "pc": 15,
+            "file_offset": 5673594,
+            "opcode": 110,
+            "raw_words": [
+              4206,
+              51348,
+              4
+            ],
+            "kind": "call",
+            "index": 51348,
+            "target": "Ljava/lang/Boolean;->booleanValue()Z"
+          },
+          {
+            "pc": 18,
+            "file_offset": 5673600,
+            "opcode": 10,
+            "raw_words": [
+              1034
+            ]
+          },
+          {
+            "pc": 19,
+            "file_offset": 5673602,
+            "opcode": 18,
+            "raw_words": [
+              274
+            ]
+          },
+          {
+            "pc": 20,
+            "file_offset": 5673604,
+            "opcode": 113,
+            "raw_words": [
+              20849,
+              23544,
+              17154
+            ],
+            "kind": "call",
+            "index": 23544,
+            "target": "Lcom/hero/iot/controller/ControlMonitor;->sendCameraFunctionCommand(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZI)Lcom/hero/iot/utils/ResponseStatus;"
+          },
+          {
+            "pc": 23,
+            "file_offset": 5673610,
+            "opcode": 12,
+            "raw_words": [
+              524
+            ]
+          },
+          {
+            "pc": 24,
+            "file_offset": 5673612,
+            "opcode": 114,
+            "raw_words": [
+              8306,
+              52709,
+              37
+            ],
+            "kind": "call",
+            "index": 52709,
+            "target": "Ljg/q;->onSuccess(Ljava/lang/Object;)V"
+          },
+          {
+            "pc": 27,
+            "file_offset": 5673618,
+            "opcode": 14,
+            "raw_words": [
+              14
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "request_body": {
+    "serviceName": "cameraFunction",
+    "attributeName": "state",
+    "attributeValue": "disable",
+    "instanceId": 0
+  },
+  "interpretation": "Both native boolean branches join before instanceId assignment; the direct Java caller supplies integer zero. Privacy off changes only attributeValue to enable.",
+  "limitations": [
+    "Static observations, not an observed successful cloud call.",
+    "Hopper function boundaries differ from ELF symbol entries; exact instruction addresses are retained.",
+    "Native caller reconciliation hit its retention budget.",
+    "Direct DEX decoding uses the existing bounded offline reader, separately from REA."
+  ]
+}

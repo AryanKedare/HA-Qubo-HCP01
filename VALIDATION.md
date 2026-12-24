@@ -21,7 +21,7 @@ The test environment also used the release's Stream requirements: PyAV 19.0.2, N
 
 ## Checked
 
-- Current dashboard generic four-field `/shadow/attribute` writes, dedicated privacy three-field writes, exact tracking/LED/alarm dialects, mutually exclusive Person/Motion modes, cloud reboot without a handle, and the Wi-Fi SSID field.
+- Current dashboard generic and privacy four-field `/shadow/attribute` writes (privacy corrected in 0.4.2), exact tracking/LED/alarm dialects, mutually exclusive Person/Motion modes, cloud reboot without a handle, and the Wi-Fi SSID field.
 - Migration of integration-disabled tracking/restart entities without changing user-disabled entities. Control failures retain fixed error classes and HTTP status, with no response body in diagnostics.
 - Local storage ownership, inode/symlink/hardlink/path guards, corrupt-index refusal, interrupted-save recovery, disk/file/count limits and five-day cleanup restricted to registered files (40 storage tests).
 - Installer completeness checks reject packages missing the video constants, library, recorder or relay modules before touching the previous installation.
@@ -82,4 +82,10 @@ Six notification blueprint checks passed locally against the same HA 2026.12.3 r
 
 The full local HA suite passed **330 tests**, and the HA-free standalone suite passed **13 tests**. The history cases verify the exact native GET route/query, millisecond dates, response and binding guards, native service-event rows, fresh delivery from the first history poll, preserved old-event/duplicate suppression, and coordinator delivery to local recording when live MQTT supplies no detections. Failure diagnostics retain only error class and HTTP status. Standalone event watching now uses the same normal API helper, with a first-poll regression check.
 
-The owner's latest 0.4.0 diagnostics supersede the earlier event-success report for this test: 761 selected monitor events contained only stream/status traffic, zero recording events, and the OOI fallback failed. The new history request has not been exercised against their account or camera. Static construction and synthetic fixtures do not establish current-cloud acceptance or live notification delivery.
+At the 0.4.1 release, the owner's 0.4.0 diagnostics showed 761 selected monitor events containing only stream/status traffic, zero recording events, and a failed OOI fallback. The owner's subsequent 0.4.1 diagnostics now confirm `event_history_status: ok`, 15 emitted history events and a saved local clip. These are owner-provided observations; no account or camera was accessed by the development tests.
+
+## Privacy request repair (0.4.2)
+
+The full local HA suite passed **331 tests**, and the HA-free standalone suite passed **13 tests**. Privacy on and off now assert the native four-field PUT body, including integer `instanceId:0`; the standalone command tests both directions and reads the reported state after writing. Existing camera power, media shutdown, error sanitization and reauthentication tests also pass. One upstream HA/aiohttp deprecation warning remains.
+
+The owner's 0.4.1 diagnostics show HTTP 400 for `cameraFunction/state`. [The corrected native trace](evidence/privacy-0.4.2.md) establishes the omitted integer field. The request correction has not been sent to their server or camera by these tests; the owner still needs to test privacy on and off after updating.

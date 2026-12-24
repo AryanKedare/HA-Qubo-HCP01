@@ -1,6 +1,6 @@
 # HCP01 control contracts: caller tracing correction
 
-**The current camera dashboard writes generic settings with PUT `/shadow/attribute` and a four-field DTO.** The integration's `{service, attributes, instanceId}` body to `/shadow` follows a different shipped helper; it was not the V2 dashboard's setting path. Keep the existing dedicated privacy DTO, which omits `instanceId`.
+**The current camera dashboard writes generic settings with PUT `/shadow/attribute` and a four-field DTO.** The integration's `{service, attributes, instanceId}` body to `/shadow` follows a different shipped helper; it was not the V2 dashboard's setting path. **Privacy correction in 0.4.2:** its dedicated helper also includes `instanceId`; the earlier three-field description was incomplete. See [the corrected trace](privacy-0.4.2.md).
 
 Sources: Qubo 3.3.76 base APK SHA-256 `17cf702e67cfa9c0dfa3c12d5b1c1bc8ae7cf79af24cc26c1f0f8177f454e87b`; matching ABI split; `libcore-main.so` SHA-256 `62b41717f923d2f6f40325bd5b349f2e6b8cc8c864fbffa8121b4f9ef08f3fb9`. Existing REA artifact Evidence IDs: `ev_1667c47eb68636c6e427a530318c5fba35491b07477a5bbc78c1606c8021843b`, `ev_1b3fc94bd76ae087127324165b96f61b9cd91b1f8cbe8f7bebce3538d6fd2aab`. These new findings are manual DEX/ELF observations, not REA native decompilation. No app, library, camera, or cloud request was executed. The local analysis record `control-contract-evidence.json` retains bounded raw instruction anchors; the locations below identify the reproducible sites. `APK-CONTROL-*` below are local labels.
 
@@ -24,7 +24,7 @@ Trace: `DashBoardFragmentV2.T9`/`ka`/`la`/`ma` → `s7/L.U2` → `s7/C.l0` → `
 - `0xf5e50–0xf5ef0` assign `serviceName`, `attributeName`, `attributeValue`, and integer `instanceId` to one root JSON object. The globals are `0x440230`, `0x440248`, `0x440260`, and `0x43f000`; their ASCII initialization was established in the previous native evidence.
 - `0xf60a4` invokes `RestClientHelper::sendHttpRequest` with method enum 2 (PUT), operation 128. The previous dispatcher trace maps enum 2 to `Connection::put`.
 
-**Privacy remains a separate three-field DTO:** `{serviceName:"cameraFunction", attributeName:"state", attributeValue:"enable"|"disable"}`. Its dedicated native helper does not add `instanceId`; `disable` means privacy on/camera off.
+**Privacy uses the same four-field DTO:** `{serviceName:"cameraFunction", attributeName:"state", attributeValue:"enable"|"disable", instanceId:0}`. Its dedicated native helper adds `instanceId` after its boolean branches join; `disable` means privacy on/camera off. This corrects the initial incomplete body trace.
 
 An older settings path, `DeviceSettingActivity.W9` (code offset `4930996`), builds `{devices:{deviceUUID,services:{service:{instanceId,attributes:{attribute:value}}}}}` and sends it through `ControlMonitor.sendCommandFromUI`. Its presence does not justify replacing the V2 dashboard's verified flat write with an inferred REST bridge.
 
@@ -87,7 +87,7 @@ A separate protocol==6 branch at PCs 3901–3925 invokes the generic local helpe
 
 ## Recommended implementation changes and limits
 
-1. Change generic property requests to the verified four-field flat DTO on `/shadow/attribute`; preserve the dedicated privacy three-field DTO.
+1. Change generic property requests to the verified four-field flat DTO on `/shadow/attribute`; include the same `instanceId:0` in privacy requests (corrected in 0.4.2).
 2. Expose the exact recording-mode values even when the SDK omits enum metadata, provided the attribute is actually reported. Use explicit dialects for tracking, alarm response, and LED.
 3. Use the exact cloud reboot envelope above and remove the unrelated handle-name requirement. Add a read-only Wi-Fi SSID sensor from the reported attribute.
 4. Validate requests with contract tests, then verify physical effects on the user's camera. Static construction cannot establish cloud acceptance, acknowledgement timing, firmware support, or plan entitlements.
