@@ -59,7 +59,7 @@ C++ argument mapping from static use is: first string is device UUID, second is 
 
 `sendUpdateGenericServiceAttribute` at `0xf85c4` independently calls the same dispatcher with method 2 and operation 132 at `0xf89f0`. It was not fully reconstructed.
 
-## Camera privacy has a separate `/shadow/attribute` DTO
+## Camera privacy uses the four-field `/shadow/attribute` DTO
 
 `hero::ControlMonitor::sendCameraFunctionState`, VA `0xf4b24`, size `0x114c`, uses `getCamerafunctionStateUrl` at `0xf45f8`. That builder contains `/unit-entity-management/api/v1/sp/` and ends with `/shadow/attribute` (literal `0x6e194`, reference `0xf478c`).
 
@@ -69,11 +69,14 @@ Its body contains:
 {
   "serviceName": "cameraFunction",
   "attributeName": "state",
-  "attributeValue": "<enable-or-disable>"
+  "attributeValue": "<enable-or-disable>",
+  "instanceId": 0
 }
 ```
 
 The key objects `0x440230/0x440248/0x440260` are initialized from literal strings `serviceName` (`0x6cc08`), `attributeName` (`0x58362`), and `attributeValue` (`0x6f471`), with stores at `0x100a1c`, `0x100a44/0x100a48`, and `0x100a78/0x100a84`. The service value references the initialized `cameraFunction` string from literal `0x718b3`; the attribute value follows a boolean branch. The DEX finding APK-DEX-002 independently establishes `disable` means camera off/privacy on.
+
+**Correction in 0.4.2:** the earlier trace missed the final field. After both boolean branches join, `0xf4de8–0xf4e08` constructs an integer JSON value from the saved final argument and assigns it under the global at `0x43f000`, initialized to `instanceId`. DEX caller `i6/m5.S6` supplies zero. See [the complete privacy correction](privacy-0.4.2.md) for REA evidence and coverage limits.
 
 The call at `0xf4e94` passes method enum 2 (PUT) and operation 128. This confirms the flat library DTO and method for camera function. It does not prove that the same endpoint/DTO should be used for every generic camera setting; `/shadow` uses the different `service/attributes/instanceId` schema above.
 

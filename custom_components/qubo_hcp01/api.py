@@ -1,7 +1,7 @@
 """APK-correlated normal authenticated REST envelopes.
 
-The current dashboard uses the flat attribute endpoint for generic settings.
-Privacy has its own three-field DTO. Authentication stays in qubopy.
+The dashboard and privacy helper use the same flat four-field attribute DTO.
+Authentication stays in qubopy.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -54,9 +54,8 @@ async def async_write_attribute(
     if service == "cameraFunction" and attribute == "state":
         if value not in ("enable", "disable"):
             raise QuboCommandError("Unrecognized camera privacy value")
-        body = {"serviceName": service, "attributeName": attribute, "attributeValue": value}
-    else:
-        body = {"serviceName": service, "attributeName": attribute, "attributeValue": value, "instanceId": 0}
+    # The native privacy helper also adds instanceId after its on/off branch.
+    body = {"serviceName": service, "attributeName": attribute, "attributeValue": value, "instanceId": 0}
     await client.request("PUT", path, json_data=body)
 
 

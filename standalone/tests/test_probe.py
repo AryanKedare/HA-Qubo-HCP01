@@ -112,15 +112,17 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"event": "person"', output.getvalue())
 
     async def test_privacy_uses_shared_native_endpoint_and_reads_after_write(self):
-        client = SimpleNamespace(sp_id="sp", request=AsyncMock())
-        device = camera("disable")
-        with redirect_stdout(io.StringIO()):
-            await probe.change_privacy(client, device, True)
-        client.request.assert_awaited_once_with(
-            "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/camera-uuid/shadow/attribute",
-            json_data={"serviceName": "cameraFunction", "attributeName": "state", "attributeValue": "disable"},
-        )
-        device.refresh.assert_awaited_once()
+        for enabled, value in [(True, "disable"), (False, "enable")]:
+            with self.subTest(privacy_on=enabled):
+                client = SimpleNamespace(sp_id="sp", request=AsyncMock())
+                device = camera("enable" if enabled else "disable")
+                with redirect_stdout(io.StringIO()):
+                    await probe.change_privacy(client, device, enabled)
+                client.request.assert_awaited_once_with(
+                    "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/camera-uuid/shadow/attribute",
+                    json_data={"serviceName": "cameraFunction", "attributeName": "state", "attributeValue": value, "instanceId": 0},
+                )
+                device.refresh.assert_awaited_once()
 
     async def test_ptz_checks_privacy_and_uses_cloud_topic_without_handle(self):
         device = camera("disable")

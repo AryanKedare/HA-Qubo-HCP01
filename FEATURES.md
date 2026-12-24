@@ -1,6 +1,10 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.1**, tested against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.2**, validated offline against HA **2026.12.3**.
+
+## Privacy mode
+
+Turn **Privacy mode** on to disable the camera, or off to enable it. Camera power actions use the same setting. Version 0.4.2 restores the integer `instanceId: 0` omitted from the earlier privacy request; the owner's 0.4.1 diagnostics reported HTTP 400 for this setting. Both directions now match the app's native request. After updating and restarting HA, test privacy on and off and confirm the camera's reported state. [Request evidence](evidence/privacy-0.4.2.md).
 
 ## Pan and tilt
 

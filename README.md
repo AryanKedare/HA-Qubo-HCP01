@@ -1,6 +1,6 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The owner reports working Home Assistant viewing and person/motion events. New controls and recording behavior still require per-feature camera verification. Version **0.4.1** is tested against Home Assistant **2026.12.3**. The latest owner diagnostics show a missing live detection feed; 0.4.1 repairs the app-native history fallback and needs a fresh camera test.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. The owner reports working Home Assistant viewing and detections; the latest 0.4.1 diagnostics confirm event-history delivery and a saved local clip. Version **0.4.2** corrects the privacy request's missing instance identifier after the owner received HTTP 400. Privacy still needs a camera test after updating. Offline validation uses Home Assistant **2026.12.3**.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
@@ -44,6 +44,8 @@ The loopback bridge fans out one FFmpeg process and one authenticated cloud sess
 This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
 ## PTZ, person alerts and iCloud recording
+
+Version **0.4.2** includes the app's integer `instanceId: 0` in privacy on/off requests. The earlier reconstruction missed this field after the native helper's on/off branch. The existing switch and camera power controls use the corrected request. See [the privacy evidence](evidence/privacy-0.4.2.md).
 
 Version **0.4.1** repairs the event-history fallback for cameras whose MQTT connection carries stream/status traffic without detection events. It uses the app's native device/time-filtered history request, parses its service-event rows and delivers new events from the first successful poll. Polling alerts can take one configured interval (60 seconds by default); this does not add image recognition to HA. See [the request evidence](evidence/event-history-0.4.1.md).
 

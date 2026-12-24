@@ -39,13 +39,14 @@ async def test_real_client_ptz_envelope_matches_android_resource():
     )
 
 
-async def test_privacy_uses_native_flat_attribute_envelope():
+@pytest.mark.parametrize("value", ["disable", "enable"])
+async def test_privacy_uses_native_flat_attribute_envelope(value):
     client = SimpleNamespace(request=AsyncMock(return_value={}), sp_id="sp")
     dev = camera(client)
-    await async_write_attribute(client, dev, "cameraFunction", "state", "disable")
+    await async_write_attribute(client, dev, "cameraFunction", "state", value)
     client.request.assert_awaited_once_with(
         "PUT", "/unit-entity-management/api/v1/sp/sp/units/unit/entities/entity/devices/cam/shadow/attribute",
-        json_data={"serviceName": "cameraFunction", "attributeName": "state", "attributeValue": "disable"},
+        json_data={"serviceName": "cameraFunction", "attributeName": "state", "attributeValue": value, "instanceId": 0},
     )
 
 
