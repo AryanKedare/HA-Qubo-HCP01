@@ -110,7 +110,7 @@ Rotation's `reverse_attribute_api` swaps the selected index in a two-entry runti
 
 The app's display code classifies cause by lowercase substrings such as `person` and `motion`. `record=stop` is a stopped-recording display, not a new positive detection. HCP01's visible trigger templates name motion and person detections. [APK-DEX-006; APK-ASSET triggers]
 
-The DEX interface declares a GET OOI feed under `/control-monitor/api/v1/sp/{sp}/unit/{unit}/ooi-events`. The integration calls that normal authenticated route without guessed filter/pagination parameters, filters to the selected device and suppresses startup replay and duplicates. Timestamp units were not established statically: the adapter interprets epoch-second/millisecond magnitudes or timezone-aware ISO timestamps. That interpretation and the cloud feed's actual response shape require a device/account test. [APK-DEX-007; library implementation]
+The DEX interface declares a GET OOI feed under `/control-monitor/api/v1/sp/{sp}/unit/{unit}/ooi-events`. Version 0.4.0 called it, but the owner's current diagnostics show `QuboCommandError`. A subsequent dashboard caller/native trace establishes GET `/control-monitor/api/v1/sp/{sp}/event-history` with device/unit/entity and millisecond date queries, returning a root array of service-event rows. Version 0.4.1 uses that native request and decodes the matching rows. See [the correction](evidence/event-history-0.4.1.md). Timestamp units were not established statically: the adapter interprets epoch-second/millisecond magnitudes or timezone-aware ISO timestamps. That interpretation and the cloud feed's actual response shape require a device/account test. [APK-DEX-007; library implementation]
 
 ## External client behavior and design choices
 

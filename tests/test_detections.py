@@ -46,7 +46,7 @@ def test_fresh_selected_person_push_is_delivered_once_with_no_startup_baseline()
     assert updated.call_count == 1
     assert updated.call_args.args[0] == "cam"
     assert updated.call_args.args[1][0].kind == "person"
-    # First REST history seeds history, and cannot replay the same live event.
+    # The first REST response cannot replay the same earlier live event.
     history = [{
         "deviceUUID": "cam", "serviceName": "recordingControl", "timestamp": event.timestamp,
         "eventJSON": {"stateChanged": event.parameters},

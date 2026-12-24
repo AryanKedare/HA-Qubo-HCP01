@@ -263,15 +263,11 @@ async def move_camera(device, direction):
 async def watch_events(client, device, seconds):
     tracker = protocol().state.DetectionTracker()
     deadline = asyncio.get_running_loop().time() + seconds
-    print(f"Watching new motion/person events for {seconds}s. First poll seeds history; trigger a new event after it.")
-    first = True
+    print(f"Watching new motion/person events for {seconds}s. Events before this watch started are ignored.")
     while asyncio.get_running_loop().time() < deadline:
-        records = await client.get_ooi_events(device.unit_id)
+        records = await protocol().api.async_fetch_event_history(client, device)
         for event in tracker.consume(records, device.device_id):
             print(json.dumps({"event": event.kind, "reported_at": event.reported_at.isoformat()}), flush=True)
-        if first:
-            print("History seeded. Waiting for new events...", flush=True)
-            first = False
         await asyncio.sleep(max(0, min(5, deadline - asyncio.get_running_loop().time())))
 
 
