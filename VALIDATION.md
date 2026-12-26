@@ -1,5 +1,11 @@
 # Offline validation
 
+## Manual sign-in and cold-start authentication recovery (0.4.5)
+
+The full local suite passed **354 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. Manual Reconfigure sign-in is tested through both email and phone flows, including same-account checks, preservation of camera selection/video options/remembered stream IDs, saved login-device identity, reload and absence of persisted passwords/OTP codes.
+
+Cold-start regressions remove the integration's flow handler from HA's registry, trigger setup authentication failure at restore/discovery/first-refresh boundaries, and use HA's real ConfigEntry reauthentication helper to verify flow initialization and creation of a repair issue. Only registry/network/task boundaries are replaced. No actual account sign-in or SMS was performed.
+
 ## Multiple registered apps and MJPEG fallback (0.4.4)
 
 The full local suite passed **347 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. New cases cover stable selection with multiple same-unit apps, remembered/registered-login preference, exclusion of removed or other-unit choices, saving only a successful source choice, bounded discovery refresh after HTTP 400 / ERR_STM_003 and teardown using the original session identity. Image tests cover the shared-stream JPEG fallback, privacy/error handling and a loopback request through HA's inherited MJPEG handler without the former NotImplementedError/HTTP 500.

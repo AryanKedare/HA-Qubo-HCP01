@@ -8,6 +8,7 @@ from uuid import uuid4
 import aiohttp
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -127,12 +128,27 @@ class QuboHcp01ConfigFlow(ConfigFlow, domain=DOMAIN):
         """Collect fresh credentials for an expired session."""
         return await self._async_login_step("reauth_confirm", user_input)
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer sign-in directly from the existing entry's Reconfigure action."""
+        entry = self._get_reconfigure_entry()
+        self._login_device_id = str(entry.data.get(CONF_LOGIN_DEVICE_ID) or uuid4())
+        return self.async_show_menu(step_id="reconfigure", menu_options=["email", "phone"])
+
+    def _existing_entry(self) -> ConfigEntry | None:
+        if self.source == SOURCE_REAUTH:
+            return self._get_reauth_entry()
+        if self.source == SOURCE_RECONFIGURE:
+            return self._get_reconfigure_entry()
+        return None
+
     async def _async_login_step(
         self, step_id: str, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        reauth_entry = self._get_reauth_entry() if self.source == SOURCE_REAUTH else None
-        email = str(reauth_entry.data.get(CONF_EMAIL, "")) if reauth_entry else ""
+        existing_entry = self._existing_entry()
+        email = str(existing_entry.data.get(CONF_EMAIL, "")) if existing_entry else ""
 
         if user_input is not None:
             email = str(user_input[CONF_EMAIL]).strip()
@@ -171,10 +187,10 @@ class QuboHcp01ConfigFlow(ConfigFlow, domain=DOMAIN):
         if email:
             data[CONF_EMAIL] = email
         await self.async_set_unique_id(data[CONF_USER_UUID])
-        if self.source == SOURCE_REAUTH:
+        if (existing_entry := self._existing_entry()) is not None:
             self._abort_if_unique_id_mismatch()
             return self.async_update_reload_and_abort(
-                self._get_reauth_entry(), data_updates=data
+                existing_entry, data_updates=data
             )
 
         self._abort_if_unique_id_configured()

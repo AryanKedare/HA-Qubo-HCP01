@@ -33,6 +33,14 @@
           "password": "Password"
         }
       },
+      "reconfigure": {
+        "title": "Sign in to Qubo again",
+        "description": "Renew sign-in for the same Qubo account. Your cameras and settings are kept.",
+        "menu_options": {
+          "email": "Email and password",
+          "phone": "Phone and SMS code"
+        }
+      },
       "reauth_method": {
         "title": "Sign in to Qubo again",
         "description": "Renew the session for the same Qubo account used to add these cameras.",
@@ -78,6 +86,7 @@
     },
     "abort": {
       "already_configured": "This Qubo account is already configured.",
+      "reconfigure_successful": "Qubo sign-in updated. The existing integration will reload.",
       "no_supported_devices": "Qubo returned no HCP01 cameras. Confirm the cameras belong to this account, check connectivity, and try again.",
       "unique_id_mismatch": "Sign in to the same Qubo account used for these cameras."
     }

@@ -1,6 +1,12 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.4**, validated offline against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.5**, validated offline against HA **2026.12.3**.
+
+## Sign in again
+
+After updating to 0.4.5 and restarting HA, open **Settings → Devices & services → Qubo HCP01**, then the **⋮ menu beside the existing account entry → Reconfigure**. Choose Email and password or Phone and SMS code and sign in to the same account. Opening the menu sends no SMS; a phone sign-in requests a code only when you submit the phone form. HA updates and reloads the existing entry after successful sign-in, preserving cameras, video options and remembered stream choices. Passwords and SMS codes are not saved.
+
+Authentication failures during token restoration, discovery or the first state refresh now explicitly start HA's reauthentication flow. The direct Reconfigure action is available when you need to renew sign-in yourself. [Implementation and cold-start regression](evidence/manual-signin-0.4.5.md).
 
 ## Stream failures
 

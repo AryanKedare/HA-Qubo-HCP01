@@ -1,6 +1,6 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. Version **0.4.4** corrects registered stream-app selection when multiple Qubo apps are discovered and implements HA's direct image fallback. The owner's preceding diagnostics showed HTTP 400 / ERR_STM_003 with no paired stream identity. This correction still needs a live camera test after updating. Offline validation uses Home Assistant **2026.12.3**.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**. Version **0.4.5** adds direct sign-in through the existing entry's Reconfigure action and explicitly starts reauthentication after setup authentication failures. Version 0.4.4's stream identity/image fixes are retained and still need the owner's live camera check after sign-in. Offline validation uses Home Assistant **2026.12.3**.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
@@ -44,6 +44,8 @@ The loopback bridge fans out one FFmpeg process and one authenticated cloud sess
 This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
 
 ## PTZ, person alerts and iCloud recording
+
+Version **0.4.5** adds **Settings → Devices & services → Qubo HCP01 → existing account entry's ⋮ → Reconfigure** for email/password or phone/SMS sign-in. Use the same Qubo account; cameras, options and remembered stream choices are retained. Update and restart HA first so the new action is registered. Setup authentication failures also explicitly start HA's reauthentication flow. See [sign-in instructions](FEATURES.md#sign-in-again).
 
 Version **0.4.4** selects a stable registered app from the camera's own unit instead of discarding all choices when several exist. A successful source acquisition remembers that choice for later discovery, and session cleanup retains the exact identity used when opening it. ERR_STM_003 triggers bounded discovery refresh for the next viewing attempt. The direct MJPEG fallback now obtains an image from HA's shared stream instead of raising `NotImplementedError`. See [the findings](evidence/stream-identity-0.4.4.md).
 
