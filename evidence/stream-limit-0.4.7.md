@@ -36,4 +36,6 @@ The cleanup IDs end in the camera ID. The app's own stream ID is read from its `
 
 ## Limits
 
+Update: on the owner's camera Qubo accepted this cleanup but the limit remained. See [0.4.8](stream-release-0.4.8.md).
+
 No request was sent to Qubo and no camera was tested. That an empty session ID closes every session of an app ID is inferred from the app's use of it. Slots held by phones or other viewers are not freed. If the redacted word turns out to describe a quota rather than concurrent viewers, cleanup will not help; 0.4.7 recognizes more words in `last_error.summary` to show this.

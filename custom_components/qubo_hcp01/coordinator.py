@@ -22,7 +22,10 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .auth import async_persist_tokens
-from .api import async_fetch_event_history, async_reboot_camera, async_stop_stream, async_write_attribute
+from .api import (
+    async_fetch_event_history, async_fetch_stream_users, async_reboot_camera, async_stop_stream,
+    async_write_attribute, stream_users_summary,
+)
 from .recordings import QuboMediaRecorder
 from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, CONF_STREAM_USER_APP_IDS, DOMAIN
 from .detections import QuboDetectionListener
@@ -407,27 +410,44 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             return False
         self._stream_cleanup_after[device_id] = monotonic() + _STREAM_CLEANUP_COOLDOWN
         login = getattr(self.client.auth, "device_id", None)
+        saved = self.entry.data.get(CONF_STREAM_USER_APP_IDS, {})
+        # A phone removed from Qubo is no longer discovered, but sessions
+        # opened with its ID can remain. The last ID that worked is saved.
+        remembered = saved.get(device_id) if isinstance(saved, dict) else None
         identities = dict.fromkeys((
-            *self._stream_candidates.get(device_id, ()), *([f"{login}_{device_id}"] if login else []),
+            *self._stream_candidates.get(device_id, ()), *([remembered] if remembered else []),
+            *([f"{login}_{device_id}"] if login else []),
         ))
         # The app always sends "low" here; also name the quality used by HA.
         qualities = dict.fromkeys(("low", self.entry.options.get(CONF_QUALITY, "high")))
         result = info["stale_cleanup"] = {"accepted": 0, "nothing_open": 0, "failed": 0, "recovered": False}
+        viewers = info["viewers"] = {"before_cleanup": await self._async_stream_users(device_id), "after_cleanup": None}
         with suppress(TimeoutError):
             async with asyncio.timeout(15):
                 for identity in identities:
                     for quality in qualities:
-                        try:
-                            await async_stop_stream(
-                                self.client, self.devices[device_id],
-                                session_id="", quality=quality, user_app_id=identity,
-                            )
-                            result["accepted"] += 1
-                        except QuboAuthError:
-                            raise
-                        except QuboError as err:
-                            result["nothing_open" if stream_error_code(err) == _STREAM_CLOSED_CODE else "failed"] += 1
+                        for version in ("v2", "v1"):
+                            # An accepted request does not prove a slot was freed.
+                            try:
+                                await async_stop_stream(
+                                    self.client, self.devices[device_id], version=version,
+                                    session_id="", quality=quality, user_app_id=identity,
+                                )
+                                result["accepted"] += 1
+                            except QuboError as err:
+                                result["nothing_open" if stream_error_code(err) == _STREAM_CLOSED_CODE else "failed"] += 1
+        viewers["after_cleanup"] = await self._async_stream_users(device_id)
         return result["accepted"] > 0
+
+    async def _async_stream_users(self, device_id: str) -> dict:
+        """Ask Qubo who it counts, for diagnostics only."""
+        try:
+            async with asyncio.timeout(5):
+                response = await async_fetch_stream_users(self.client, self.devices[device_id])
+            return stream_users_summary(response, device_id)
+        except (QuboError, TimeoutError) as err:
+            status = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
+            return {"error": type(err).__name__, "http_status": int(status[1]) if status else None, "vendor_code": stream_error_code(err)}
 
     async def async_release_stream(self, device_id: str, source: str) -> None:
         """Release the exact cloud lease owned by a finished bridge connection."""
@@ -443,21 +463,30 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         await asyncio.shield(self._track_stream_task(release()))
 
     async def _async_stop_session(self, device_id: str, session_id: str) -> bool:
-        """Close one session; keep it for another try unless Qubo confirms."""
+        """Close one session; keep it for another try unless Qubo confirms.
+
+        v1 is the app's request for an RTSP session and v2 the SDK's. Both are
+        sent because a v2 success was seen while the limit stayed in place.
+        """
         binding = self._stream_session_bindings.get((device_id, session_id), {
             "quality": self.entry.options.get(CONF_QUALITY, "high"),
             "user_app_id": self.stream_user_app_ids.get(device_id),
         })
-        try:
-            async with asyncio.timeout(5):
-                await async_stop_stream(self.client, self.devices[device_id], session_id=session_id, **binding)
-        except (QuboError, TimeoutError) as err:
-            if stream_error_code(err) != _STREAM_CLOSED_CODE:
-                self._stream_unreleased.setdefault(device_id, set()).add(session_id)
-                return False
-        finally:
-            with suppress(QuboAuthError):
-                async_persist_tokens(self.hass, self.entry, self.client.auth)
+        closed = False
+        for version in ("v1", "v2"):
+            try:
+                async with asyncio.timeout(4):
+                    await async_stop_stream(
+                        self.client, self.devices[device_id], version=version, session_id=session_id, **binding,
+                    )
+                closed = True
+            except (QuboError, TimeoutError) as err:
+                closed = closed or stream_error_code(err) == _STREAM_CLOSED_CODE
+        with suppress(QuboAuthError):
+            async_persist_tokens(self.hass, self.entry, self.client.auth)
+        if not closed:
+            self._stream_unreleased.setdefault(device_id, set()).add(session_id)
+            return False
         self._stream_sessions.get(device_id, set()).discard(session_id)
         self._stream_unreleased.get(device_id, set()).discard(session_id)
         self._stream_session_bindings.pop((device_id, session_id), None)
@@ -485,7 +514,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         for task in tuple(self._stream_tasks):
             task.cancel()
         try:
-            async with asyncio.timeout(6):
+            async with asyncio.timeout(9):
                 await asyncio.gather(*(
                     self._async_stop_session(key, session_id)
                     for key, sessions in self._stream_sessions.items() for session_id in sessions

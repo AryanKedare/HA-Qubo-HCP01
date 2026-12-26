@@ -1,5 +1,9 @@
 # Offline validation
 
+## Stream release through v1 and viewer report (0.4.8)
+
+The full local suite passed **375 integration tests** against HA 2026.12.3 on Python 3.14.0 (HA's declared minimum version check was bypassed); **13 HA-free standalone tests** also passed. New cases cover both release versions, a removed app's saved ID and a viewer report without private values. No Qubo request was sent and no camera was tested. [Evidence and limits](evidence/stream-release-0.4.8.md).
+
 ## Stream limit recovery and session release (0.4.7)
 
 The full local suite passed **371 integration tests** against HA 2026.12.3 on Python 3.14.0 (HA's declared minimum version check was bypassed), with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. The connected-viewer close test fails on 0.4.6 and passes on 0.4.7.

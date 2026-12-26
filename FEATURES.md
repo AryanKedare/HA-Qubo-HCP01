@@ -1,6 +1,6 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.7**, validated offline against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.8**, validated offline against HA **2026.12.3**.
 
 ## Sign in again
 
@@ -12,7 +12,7 @@ Authentication failures during token restoration, discovery or the first state r
 
 `ERR_STM_003` means the camera's stream limit is reached; the Qubo app shows "Video Limit reached" for it. Version 0.4.7 closes sessions the integration left open and tries once more, at most every two minutes. It also releases streams when HA stops, reloads or turns privacy on. Earlier versions misread this code as a rejected app identity. [Evidence and limits](evidence/stream-limit-0.4.7.md).
 
-If `stream.status` stays `stream_limit_reached`, close live view in the Qubo app and on every other phone, tablet or TV, then open the camera in HA again. `stream.stale_cleanup` counts cleanup requests that Qubo accepted, that found nothing open and that failed; `recovered` shows whether the second start worked. `stream.unreleased_session_count` counts sessions still waiting to be closed.
+If `stream.status` stays `stream_limit_reached`, close live view in the Qubo app and on every other phone, tablet or TV, then open the camera in HA again. `stream.stale_cleanup` counts cleanup requests that Qubo accepted, that found nothing open and that failed. Acceptance alone does not mean a slot was freed; `recovered` shows whether the second start worked. From 0.4.8, `stream.viewers` summarizes who Qubo counts before and after cleanup, without IDs, and streams are also closed with the app's own request. [Findings](evidence/stream-release-0.4.8.md). `stream.unreleased_session_count` counts sessions still waiting to be closed.
 
 `stream.last_error.summary` keeps only a fixed vocabulary of technical words from the backend message, with other values replaced by `[redacted]`. `stream.identity` reports the registered-app count and selection source, without IDs. The integration prefers a previously successful app, then this login's app if registered, then a stable choice from the camera's own unit.
 

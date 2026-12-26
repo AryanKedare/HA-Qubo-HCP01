@@ -5,6 +5,8 @@ Authentication stays in qubopy.
 """
 
 from datetime import datetime, timedelta, timezone
+import re
+from typing import Any
 from urllib.parse import quote
 
 from qubopy import QuboClient
@@ -59,26 +61,63 @@ async def async_write_attribute(
     await client.request("PUT", path, json_data=body)
 
 
-async def async_stop_stream(
-    client: QuboClient, device: QuboCamera, *, session_id: str, quality: str,
-    user_app_id: str | None,
-) -> None:
-    """Close one stream session, or every session of one app ID when it is empty.
-
-    The app sends the empty ``appSessionId`` form to clear its own leftovers
-    before it starts again. Unlike the SDK's best-effort helper this raises, so
-    the caller can tell a released session from one that is still open.
-    """
+def _stream_path(client: QuboClient, device: QuboCamera, version: str) -> str:
     sp, unit, camera = (
         quote(str(item), safe="") for item in (client.sp_id, device.unit_id, device.device_id)
     )
+    return f"/stream-manager/api/{version}/sp/{sp}/stream/unit/{unit}/device/{camera}"
+
+
+async def async_stop_stream(
+    client: QuboClient, device: QuboCamera, *, version: str, session_id: str, quality: str,
+    user_app_id: str | None,
+) -> None:
+    """Close one stream session, or an app ID's sessions when it is empty.
+
+    The app closes a known RTSP session through v1 and clears its leftovers
+    with an empty ``appSessionId`` through v2. The SDK only uses v2 and hides
+    errors; this raises them.
+    """
     await client.request(
-        "DELETE", f"/stream-manager/api/v2/sp/{sp}/stream/unit/{unit}/device/{camera}",
+        "DELETE", _stream_path(client, device, version),
         params={
             "appSessionId": session_id, "type": quality,
             "userAppID": user_app_id or f"{client.auth.device_id}_{device.device_id}",
         },
     )
+
+
+async def async_fetch_stream_users(client: QuboClient, device: QuboCamera) -> Any:
+    """Read what the app calls the number of users of a stream; changes nothing."""
+    return await client.request("GET", _stream_path(client, device, "v1"))
+
+
+def stream_users_summary(response: Any, device_id: str) -> dict:
+    """Describe an undocumented response without exporting any of its strings."""
+    result: dict = {"type": type(response).__name__, "fields": {}, "integration_ids": 0}
+
+    def visit(value: Any, name: str, depth: int) -> None:
+        if isinstance(value, dict) and depth < 4:
+            for key, item in list(value.items())[:40]:
+                # Only plain field names; a key could itself be an identifier.
+                label = key if re.fullmatch(r"[A-Za-z][A-Za-z_]{0,31}", str(key)) else "[redacted]"
+                visit(item, f"{name}.{label}" if name else label, depth + 1)
+        elif isinstance(value, list) and depth < 4:
+            result["fields"][name or "items"] = f"list of {len(value)}"
+            for item in value[:20]:
+                visit(item, f"{name}[]", depth + 1)
+        elif isinstance(value, str):
+            if value.endswith(f"_{device_id}"):
+                result["integration_ids"] += 1
+            result["fields"].setdefault(name, "number" if value.isdigit() and int(value) > 100 else int(value) if value.isdigit() else "text")
+        elif isinstance(value, int) and not isinstance(value, bool):
+            result["fields"].setdefault(name, value if 0 <= value <= 100 else "number")
+        else:
+            result["fields"].setdefault(name, type(value).__name__)
+
+    visit(response, "", 0)
+    result["fields"] = dict(list(result["fields"].items())[:40])
+    return result
 
 
 async def async_reboot_camera(client: QuboClient, device: QuboCamera) -> None:

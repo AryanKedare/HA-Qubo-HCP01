@@ -19,11 +19,14 @@ from custom_components.qubo_hcp01.state import Attribute, CameraState, Detection
 
 
 def stops(co):
-    """Return (session, quality, app ID) for each stream DELETE sent."""
-    return [
-        (call.kwargs["params"]["appSessionId"], call.kwargs["params"]["type"], call.kwargs["params"]["userAppID"])
+    """Return (session, quality, app ID) per stream, each closed through v1 and v2."""
+    rows = [
+        (call.args[1].split("/")[3], tuple(call.kwargs["params"][key] for key in ("appSessionId", "type", "userAppID")))
         for call in co.client.request.await_args_list if call.args[0] == "DELETE"
     ]
+    v1, v2 = ([row for version, row in rows if version == wanted] for wanted in ("v1", "v2"))
+    assert v1 == v2
+    return v1
 
 
 async def test_real_ha_coordinator_constructor_and_shutdown(tmp_path):
@@ -216,7 +219,9 @@ async def test_stream_source_preserves_url_and_tracks_session(co):
 async def test_bridge_releases_only_its_exact_owned_cloud_session(co):
     source = await co.async_stream_source("cam")
     await co.async_release_stream("cam", source)
-    assert co.client.request.await_args.args == ("DELETE", "/stream-manager/api/v2/sp/SP/stream/unit/unit/device/cam")
+    assert [call.args for call in co.client.request.await_args_list] == [
+        ("DELETE", f"/stream-manager/api/{version}/sp/SP/stream/unit/unit/device/cam") for version in ("v1", "v2")
+    ]
     assert stops(co) == [("session", "high", "login_cam")]
     assert co._stream_sessions["cam"] == set()
 
@@ -318,7 +323,58 @@ async def test_stream_limit_clears_only_our_sessions_then_retries_once(co):
     assert [call.kwargs["user_app_id"] for call in co.devices["cam"].start_stream.await_args_list] == ["one_cam", "one_cam"]
     info = co.stream_diagnostics["cam"]
     assert info["status"] == "ready" and info["last_error"] is None
-    assert info["stale_cleanup"] == {"accepted": 6, "nothing_open": 0, "failed": 0, "recovered": True}
+    assert info["stale_cleanup"] == {"accepted": 12, "nothing_open": 0, "failed": 0, "recovered": True}
+
+
+async def test_cleanup_names_the_last_working_app_after_it_was_removed_from_qubo(co):
+    co.entry.data = {"stream_user_app_ids": {"cam": "removed_cam"}}
+    co._select_stream_identity("cam", [app("MobileApp_new")])
+    co.devices["cam"].start_stream.side_effect = limited(LIMIT, LIMIT)
+    with pytest.raises(HomeAssistantError):
+        await co.async_stream_source("cam")
+    assert {row[2] for row in stops(co)} == {"new_cam", "removed_cam", "login_cam"}
+
+
+async def test_limit_reports_who_qubo_counts_without_exporting_values(co):
+    from qubopy.exceptions import QuboAuthError as Refused
+    replies = [{"count": 2, "phone": "919876543210", "users": [
+        {"userAppID": "removed_cam", "appSessionId": "secret-one", "ts": 1798250000000},
+        {"userAppID": "secret-phone", "appSessionId": "secret-two", "ts": 1798250000000},
+    ], "11111111-2222-3333-4444-555555555555": "x"}, Refused("HTTP 403")]
+
+    async def request(method, _path, **_kwargs):
+        if method != "GET":
+            return {}
+        if isinstance(reply := replies.pop(0), Exception):
+            raise reply
+        return reply
+
+    co.client.request = AsyncMock(side_effect=request)
+    co.devices["cam"].start_stream.side_effect = limited(LIMIT, LIMIT)
+    with pytest.raises(HomeAssistantError, match="limit"):
+        await co.async_stream_source("cam")
+    viewers = co.stream_diagnostics["cam"]["viewers"]
+    assert viewers["before_cleanup"] == {"type": "dict", "integration_ids": 1, "fields": {
+        "count": 2, "phone": "number", "users": "list of 2", "users[].userAppID": "text",
+        "users[].appSessionId": "text", "users[].ts": "number", "[redacted]": "text",
+    }}
+    # A refused diagnostic read must not send the user to sign in again.
+    assert viewers["after_cleanup"] == {"error": "QuboAuthError", "http_status": 403, "vendor_code": None}
+    co.entry.async_start_reauth.assert_not_called()
+
+
+@pytest.mark.parametrize("working", ["v1", "v2"])
+async def test_either_accepted_stop_request_counts_as_released(co, working):
+    from qubopy.exceptions import QuboCommandError
+    source = await co.async_stream_source("cam")
+
+    async def request(_method, path, **_kwargs):
+        if f"/{working}/" not in path:
+            raise QuboCommandError("HTTP 500")
+
+    co.client.request = AsyncMock(side_effect=request)
+    await co.async_release_stream("cam", source)
+    assert co._stream_sessions == {"cam": set()} and not co._stream_unreleased.get("cam")
 
 
 async def test_persistent_limit_is_named_and_does_not_block_or_rotate_later_attempts(co, monkeypatch, caplog):
@@ -355,7 +411,7 @@ async def test_no_retry_when_cleanup_closed_nothing(co, message):
         await co.async_stream_source("cam")
     assert co.devices["cam"].start_stream.await_count == 1
     key = "nothing_open" if "005" in message else "failed"
-    assert co.stream_diagnostics["cam"]["stale_cleanup"][key] == 2
+    assert co.stream_diagnostics["cam"]["stale_cleanup"][key] == 4
 
 
 @pytest.mark.parametrize("cancel_first", [False, True])
