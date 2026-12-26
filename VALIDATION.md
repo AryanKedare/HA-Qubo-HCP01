@@ -4,7 +4,7 @@
 
 The full local suite passed **423 integration tests** against HA 2026.12.3 on Python 3.14.0 (HA's declared minimum version check was bypassed); **13 HA-free standalone tests** also passed. New cases use a local fake cloud, relay and camera, and play both the original and software H.264 outputs in HA's own stream engine.
 
-This version was also run against the owner's camera, outside an installed Home Assistant: 330 seconds of high quality video with sound to two viewers, the software H.264 output, and reopening after 3 seconds. Rewriting one setting with its existing value was accepted ten times out of ten. Pan/tilt, privacy and restart were not sent. The live video failed in HA's stream engine until its timing option was changed; that fix has been checked only with synthetic video. [Findings and limits](evidence/app-video-route-0.5.0.md).
+This version was also run against the owner's camera, outside an installed Home Assistant: 330 seconds of high quality video with sound to two viewers, the software H.264 output, and reopening after 3 seconds. Rewriting one setting with its existing value was accepted ten times out of ten. Pan/tilt, privacy and restart were not sent. The live video failed in HA's stream engine until its timing option was changed; that fix was tested with synthetic video. The owner then reported this version working in their installed Home Assistant; no diagnostics were collected. [Findings and limits](evidence/app-video-route-0.5.0.md).
 
 ## Stream release through v1 and viewer report (0.4.8)
 
