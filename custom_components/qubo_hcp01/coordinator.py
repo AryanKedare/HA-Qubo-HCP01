@@ -7,6 +7,7 @@ from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
 import logging
+from math import ceil
 import re
 from time import monotonic
 from typing import Any
@@ -32,6 +33,25 @@ from .stream_identity import stream_user_app_ids
 
 _LOGGER = logging.getLogger(__name__)
 
+_STREAM_ERROR_WORDS = frozenset("a an the is are was were be been being has have had do does did not no cannot unable invalid missing unknown unsupported rejected failed failure error user app application id device camera account profile unit entity stream session request response parameter parameters value values quality video primary live cloud rtsp rtsps found exist exists available unavailable active inactive enabled disabled expired permission permissions denied forbidden unauthorized authorized access allowed authorization authentication maximum limit quota exceeded too many already please try again later start stop create creation required registered register registration paired pair pairing wrong for from to of in on with and or this that supplied provided selected current another other busy service server internal bad token configuration type identifier source destination doesnotexist".split())
+
+
+def stream_error_summary(error: Exception) -> str | None:
+    """Keep only a closed vocabulary of technical words from a vendor error."""
+    detail = str(error)[:4096].split(" on POST ", 1)[0].split(" on GET ", 1)[0].split(" on DELETE ", 1)[0]
+    match = re.search(r"\bERR_STM_\d{3}\s*-\s*(.*)", detail)
+    if not match:
+        return None
+    text = match[1].replace("doesn't", "does not").replace("can't", "cannot")
+    text = re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]+|\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b|\b[A-Za-z0-9_=-]{24,}\b|\b\S*[\d_]\S*\b|[\"'][^\"']*[\"']", " REDACTED ", text, flags=re.I)
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)
+    safe = []
+    for word in words[:64]:
+        value = word.lower() if word.lower() in _STREAM_ERROR_WORDS else "[redacted]"
+        if value != "[redacted]" or not safe or safe[-1] != value:
+            safe.append(value)
+    return " ".join(safe)[:240] or None
+
 
 class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
     """Keep confirmed reported state; writes are never applied optimistically."""
@@ -53,6 +73,9 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self.stream_diagnostics: dict[str, dict] = {}
         self.stream_user_app_ids: dict[str, str] = {}
         self.stream_identity_diagnostics: dict[str, dict] = {}
+        self._stream_candidates: dict[str, tuple[str, ...]] = {}
+        self._stream_rejected_until: dict[tuple[str, str], float] = {}
+        self._stream_candidates_tried: dict[str, set[str]] = {}
         self._identity_refresh_after = 0.0
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
@@ -93,14 +116,45 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         preferred = remembered if remembered in candidates else self.stream_user_app_ids.get(device_id)
         login = getattr(self.client.auth, "device_id", None)
         candidates = stream_user_app_ids(discovered, device, preferred=preferred, login_device_id=login)
-        if candidates:
-            identity = candidates[0]
+        self._stream_candidates[device_id] = candidates
+        self._stream_candidates_tried.setdefault(device_id, set()).intersection_update(candidates)
+        for key in [key for key in self._stream_rejected_until if key[0] == device_id and key[1] not in candidates]:
+            del self._stream_rejected_until[key]
+        self.stream_identity_diagnostics[device_id] = {"candidate_count": len(candidates), "source": "discovered" if candidates else "sdk_default"}
+        self._choose_stream_identity(device_id)
+
+    def _choose_stream_identity(self, device_id: str) -> str | None:
+        candidates = self._stream_candidates.get(device_id, ())
+        now = monotonic()
+        eligible = [identity for identity in candidates if self._stream_rejected_until.get((device_id, identity), 0) <= now]
+        if eligible:
+            identity = eligible[0]
             self.stream_user_app_ids[device_id] = identity
+            saved = self.entry.data.get(CONF_STREAM_USER_APP_IDS, {})
+            remembered = saved.get(device_id) if isinstance(saved, dict) else None
+            login = getattr(self.client.auth, "device_id", None)
             source = "remembered" if identity == remembered else "registered_login" if identity == f"{login}_{device_id}" else "discovered"
+        elif candidates:
+            self.stream_user_app_ids[device_id] = candidates[0]
+            source = "registered_rejected"
         else:
             self.stream_user_app_ids.pop(device_id, None)
             source = "sdk_default"
         self.stream_identity_diagnostics[device_id] = {"candidate_count": len(candidates), "source": source}
+        return eligible[0] if eligible else None
+
+    def stream_identity_data(self, device_id: str) -> dict:
+        candidates = self._stream_candidates.get(device_id, ())
+        now = monotonic()
+        rejected = [self._stream_rejected_until.get((device_id, identity), 0) for identity in candidates]
+        quarantined = sum(deadline > now for deadline in rejected)
+        all_rejected = bool(candidates) and quarantined == len(candidates)
+        return {
+            **self.stream_identity_diagnostics.get(device_id, {"candidate_count": 0, "source": "not_discovered"}),
+            "candidates_tried": len(self._stream_candidates_tried.get(device_id, set()) & set(candidates)),
+            "quarantined_count": quarantined, "all_rejected": all_rejected,
+            "retry_in_seconds": max(0, ceil(min(rejected) - now)) if all_rejected else 0,
+        }
 
     async def _async_refresh_stream_identity(self, device_id: str) -> None:
         if monotonic() < self._identity_refresh_after:
@@ -117,6 +171,9 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
     def _remember_stream_identity(self, device_id: str) -> None:
         if not (identity := self.stream_user_app_ids.get(device_id)):
             return
+        candidates = self._stream_candidates.get(device_id, ())
+        if identity in candidates:
+            self._stream_candidates[device_id] = (identity, *(value for value in candidates if value != identity))
         saved = self.entry.data.get(CONF_STREAM_USER_APP_IDS, {})
         saved = saved if isinstance(saved, dict) else {}
         if saved.get(device_id) != identity:
@@ -278,12 +335,17 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             return None
         async with self._locks[device_id]:
             try:
+                if self._stream_candidates.get(device_id) and self._choose_stream_identity(device_id) is None:
+                    info["status"] = "registered_apps_rejected"
+                    return None
                 info["status"] = "starting"
                 info["start_attempts"] += 1
                 async with asyncio.timeout(30):
                     kwargs = {"quality": self.entry.options.get(CONF_QUALITY, "high")}
                     if identity := self.stream_user_app_ids.get(device_id):
                         kwargs["user_app_id"] = identity
+                        if identity in self._stream_candidates.get(device_id, ()):
+                            self._stream_candidates_tried.setdefault(device_id, set()).add(identity)
                     url = await self.devices[device_id].start_stream(**kwargs)
                 session_id = getattr(url, "app_session_id", None)
                 if session_id:
@@ -313,6 +375,8 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                     raise HomeAssistantError("Qubo did not return a usable stream URL")
                 info["status"] = "ready"
                 info["last_error"] = None
+                for key in [key for key in self._stream_rejected_until if key[0] == device_id]:
+                    del self._stream_rejected_until[key]
                 self._remember_stream_identity(device_id)
                 return url
             except QuboAuthError as err:
@@ -324,8 +388,11 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                 status = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
                 code = re.search(r"\bERR_STM_\d{3}\b", str(err))
                 info["status"] = "failed"
-                info["last_error"] = {"error": type(err).__name__, "http_status": int(status[1]) if status else None, "vendor_code": code[0] if code else None}
+                info["last_error"] = {"error": type(err).__name__, "http_status": int(status[1]) if status else None, "vendor_code": code[0] if code else None, "summary": stream_error_summary(err)}
                 if status and status[1] == "400" and code and code[0] == "ERR_STM_003":
+                    if (identity := kwargs.get("user_app_id")) in self._stream_candidates.get(device_id, ()):
+                        self._stream_rejected_until[(device_id, identity)] = monotonic() + 60
+                        self._choose_stream_identity(device_id)
                     await self._async_refresh_stream_identity(device_id)
                 raise HomeAssistantError("The Qubo live stream could not be opened") from None
             finally:

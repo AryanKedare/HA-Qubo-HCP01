@@ -1,5 +1,13 @@
 # Offline validation
 
+## Rejected registered-app failover and upstream review (0.4.6)
+
+The full local suite passed **361 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. New cases reject one discovered same-unit candidate, accept and remember the other, retain that successful choice for later starts, pause SDK calls while all candidates are on cooldown, retry after expiry, preserve unrelated/authentication error behavior and remove private values from a closed-vocabulary error summary.
+
+The four requested upstream commits were checked against installed qubopy 0.3.6: same-unit CLI selection/structured SDK errors, CLI auto-reminting, per-camera IDs/matching teardown and fifteen-second stall handling are already present. HA uses its own shared producer rather than the CLI pipe loop. No library version change was needed.
+
+A separate saved local CLI cache was inspected and normal renewal attempted. The server rejected its expired/invalid refresh token before any device or stream request. That cache was not changed; no camera media was read and no HA installation was modified. Current video restoration remains unverified. The owner's separate 0.4.5 HA diagnostics show successful cloud reads and two registered candidates, with stream start rejected before FFmpeg runs. [Evidence and limits](evidence/upstream-stream-commits-0.4.6.md).
+
 ## Manual sign-in and cold-start authentication recovery (0.4.5)
 
 The full local suite passed **354 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. Manual Reconfigure sign-in is tested through both email and phone flows, including same-account checks, preservation of camera selection/video options/remembered stream IDs, saved login-device identity, reload and absence of persisted passwords/OTP codes.

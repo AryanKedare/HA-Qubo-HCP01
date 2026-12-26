@@ -1,6 +1,6 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.5**, validated offline against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.6**, validated offline against HA **2026.12.3**.
 
 ## Sign in again
 
@@ -10,11 +10,15 @@ Authentication failures during token restoration, discovery or the first state r
 
 ## Stream failures
 
+In 0.4.6, a discovered app identity rejected with HTTP 400 / ERR_STM_003 is placed on a 60-second cooldown. The next normal viewing attempt chooses an eligible registered app from the same unit. If every discovered choice is on cooldown, no additional cloud start is sent until one becomes eligible. The existing shared producer/backoff remains in control; there is one start request per producer attempt, no generated-ID trial loop, and no change of identity for unrelated HTTP/authentication errors.
+
+`stream.identity` now reports `candidates_tried`, `quarantined_count`, `all_rejected` and a cooldown countdown, without IDs. `stream.last_error.summary` retains only a fixed vocabulary of technical words from the backend message, with unknown/quoted/private values replaced by `[redacted]`. It is a troubleshooting hint, not a verbatim response or an official error-code definition. If video still fails, provide only the new `stream` diagnostic object after an attempt.
+
 Version 0.4.4 fixes the selection path that returned no paired identity whenever multiple registered apps were found. It prefers a previously successful choice, then this login's app if actually registered, then a stable choice from the camera's own unit. It never uses another unit's discovered app. Only the successful registered choice is saved privately in the existing config entry; identifiers are omitted from diagnostics. `stream.identity` reports only the candidate count and selection source. An ERR_STM_003 response can refresh discovery at most once per minute for the next attempt; it does not trigger a loop through arbitrary IDs. A remembered app removed from current discovery is not replayed. [Evidence and tests](evidence/stream-identity-0.4.4.md).
 
 If Apple Home and HA both lose video while Qubo still works, update/restart HA and try opening the camera once. Leave the Qubo app's live view closed during this comparison. Allow up to 60 seconds between new attempts after repeated failures. Existing HomeKit pairing can be retained.
 
-Download Qubo integration diagnostics after the attempt and inspect `data.cameras[0].stream`. This includes the cloud-start status, attempt count, numeric HTTP status and a fixed `ERR_STM_` code when available; the bridge reports source/producer failure, process exit code and retry countdown. No raw error body, source URL, session identifier or credentials are included. A missing HTTP code can mean a transport/timeout failure or an unusable successful response; it does not prove a server rejection. A ready cloud source with `producer_empty` points to failure after source acquisition.
+Download Qubo integration diagnostics after the attempt and inspect `data.cameras[0].stream`. This includes the cloud-start status, attempt count, numeric HTTP status, fixed `ERR_STM_` code when available and a restricted technical summary; the bridge reports source/producer failure, process exit code and retry countdown. No raw error body, source URL, session identifier or credentials are included. A missing HTTP code can mean a transport/timeout failure or an unusable successful response; it does not prove a server rejection. A ready cloud source with `producer_empty` points to failure after source acquisition.
 
 Local relay 404/502 errors may be consequences of an unavailable upstream. They do not establish that Qubo returned HTTP 404. See [the observed log sequence](evidence/stream-recovery-0.4.3.md). The upstream status/code and registered-app candidate count distinguish a missing pairing from later producer failure. Live cloud acceptance still requires a camera test.
 

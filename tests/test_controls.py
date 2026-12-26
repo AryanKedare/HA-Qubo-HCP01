@@ -158,6 +158,9 @@ def coordinator_without_runtime():
     co._stream_session_bindings = {}
     co.stream_diagnostics = {}
     co._identity_refresh_after = 0
+    co._stream_candidates = {}
+    co._stream_rejected_until = {}
+    co._stream_candidates_tried = {}
     co.entry = SimpleNamespace(options={})
     return co
 

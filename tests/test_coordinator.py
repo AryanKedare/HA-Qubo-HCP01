@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.qubo_hcp01.coordinator import QuboCoordinator
+from custom_components.qubo_hcp01.coordinator import QuboCoordinator, stream_error_summary
 from custom_components.qubo_hcp01.state import Attribute, CameraState, DetectionTracker
 
 
@@ -57,6 +57,9 @@ def co(monkeypatch):
     result.stream_diagnostics = {}
     result.stream_user_app_ids = {}
     result.stream_identity_diagnostics = {}
+    result._stream_candidates = {}
+    result._stream_rejected_until = {}
+    result._stream_candidates_tried = {}
     result._identity_refresh_after = 0
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
@@ -244,7 +247,7 @@ async def test_stream_error_keeps_only_safe_status_and_vendor_code(co):
     assert error.value.__suppress_context__
     assert co.stream_diagnostics["cam"] == {
         "status": "failed", "start_attempts": 1,
-        "last_error": {"error": "QuboCommandError", "http_status": 429, "vendor_code": "ERR_STM_123"},
+        "last_error": {"error": "QuboCommandError", "http_status": 429, "vendor_code": "ERR_STM_123", "summary": None},
     }
     assert "secret" not in repr(co.stream_diagnostics)
 
@@ -263,7 +266,7 @@ async def test_downloaded_stream_diagnostics_match_version_and_exclude_source(co
     assert data["integration_version"] == manifest["version"]
     assert data["cameras"][0]["stream"] == {
         "status": "ready", "start_attempts": 1, "last_error": None,
-        "owned_session_count": 1, "identity": {"candidate_count": 0, "source": "not_discovered"}, "bridge": {"status": "not_started"},
+        "owned_session_count": 1, "identity": {"candidate_count": 0, "source": "not_discovered", "candidates_tried": 0, "quarantined_count": 0, "all_rejected": False, "retry_in_seconds": 0}, "bridge": {"status": "not_started"},
     }
     assert all(value not in repr(data) for value in ("example.invalid", "rtsps://", "camera-handle"))
 
@@ -284,7 +287,9 @@ async def test_multiple_registered_apps_are_selected_and_success_is_remembered(c
     assert co.stream_identity_diagnostics["cam"]["source"] == "remembered"
 
 
-async def test_stream_rejection_refreshes_identity_for_next_attempt_only(co):
+async def test_stream_rejection_refreshes_identity_for_next_attempt_only(co, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.monotonic", lambda: clock[0])
     from qubopy.exceptions import QuboCommandError
     error = QuboCommandError("HTTP 400 ERR_STM_003 private-response")
     co.devices["cam"].start_stream.side_effect = error
@@ -298,9 +303,82 @@ async def test_stream_rejection_refreshes_identity_for_next_attempt_only(co):
         await co.async_stream_source("cam")
     co.client.get_all_devices.assert_awaited_once()
     assert co.entry.data == {}  # Rejected source acquisitions are not remembered.
+    clock[0] += 61
     co.devices["cam"].start_stream.side_effect = None
     await co.async_stream_source("cam")
     assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "registered_cam"
+
+
+async def test_rejected_registered_app_moves_to_other_candidate_and_remembers_success(co):
+    from qubopy.exceptions import QuboCommandError
+    co._select_stream_identity("cam", [app("MobileApp_one"), app("MobileApp_two"), app("MobileApp_other", "other-unit")])
+    co._identity_refresh_after = float("inf")
+    source = LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="session")
+    co.devices["cam"].start_stream.side_effect = [QuboCommandError("HTTP 400: ERR_STM_003 - User app rejected"), source, source]
+    with pytest.raises(HomeAssistantError):
+        await co.async_stream_source("cam")
+    assert co.devices["cam"].start_stream.await_count == 1
+    assert co.stream_user_app_ids["cam"] == "two_cam"
+    assert await co.async_stream_source("cam") is source
+    assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "two_cam"
+    assert co.entry.data["stream_user_app_ids"] == {"cam": "two_cam"}
+    assert await co.async_stream_source("cam") is source
+    assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "two_cam"
+    assert co.stream_identity_data("cam")["candidates_tried"] == 2
+    assert co.stream_identity_data("cam")["quarantined_count"] == 0
+
+
+async def test_all_rejected_apps_pause_calls_then_retry_after_cooldown(co, monkeypatch):
+    from qubopy.exceptions import QuboCommandError
+    clock = [100.0]
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.monotonic", lambda: clock[0])
+    co._select_stream_identity("cam", [app("MobileApp_one"), app("MobileApp_two")])
+    co._identity_refresh_after = float("inf")
+    co.devices["cam"].start_stream.side_effect = QuboCommandError("HTTP 400: ERR_STM_003 - Stream session rejected")
+    for _ in range(2):
+        with pytest.raises(HomeAssistantError):
+            await co.async_stream_source("cam")
+    for _ in range(3):
+        assert await co.async_stream_source("cam") is None
+    assert co.devices["cam"].start_stream.await_count == 2
+    assert co.stream_identity_data("cam")["all_rejected"]
+    assert co.stream_identity_data("cam")["retry_in_seconds"] == 60
+    assert co.entry.data == {}
+    clock[0] += 61
+    with pytest.raises(HomeAssistantError):
+        await co.async_stream_source("cam")
+    assert co.devices["cam"].start_stream.await_count == 3
+
+
+@pytest.mark.parametrize("kind,message", [
+    ("command", "HTTP 429: ERR_STM_003 - Limit exceeded"),
+    ("command", "HTTP 400: ERR_STM_004 - Invalid request"),
+    ("auth", "HTTP 403"),
+])
+async def test_other_errors_do_not_rotate_registered_identity(co, kind, message):
+    from qubopy.exceptions import QuboCommandError
+    co._select_stream_identity("cam", [app("MobileApp_one"), app("MobileApp_two")])
+    co.devices["cam"].start_stream.side_effect = QuboAuthError(message) if kind == "auth" else QuboCommandError(message)
+    with pytest.raises(HomeAssistantError):
+        await co.async_stream_source("cam")
+    assert co.stream_user_app_ids["cam"] == "one_cam"
+    assert co.stream_identity_data("cam")["quarantined_count"] == 0
+    co.client.get_all_devices.assert_not_awaited()
+    assert co.entry.async_start_reauth.call_count == (1 if kind == "auth" else 0)
+
+
+@pytest.mark.parametrize("message", [
+    "User app 'secret-app-id' does not exist owner@example.invalid https://secret.invalid/path 919876543210",
+    "Invalid device 11111111-2222-3333-4444-555555555555 ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef",
+])
+def test_stream_error_summary_keeps_only_technical_words(message):
+    from qubopy.exceptions import QuboCommandError
+    error = QuboCommandError(f"Qubo API error (HTTP 400: ERR_STM_003 - {message}) on POST https://secret.invalid/path")
+    summary = stream_error_summary(error)
+    assert summary is not None
+    assert all(value not in summary for value in ("secret", "example", "919876", "111111", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+    assert len(summary) <= 240
+    assert "user app" in summary or "invalid device" in summary
 
 
 async def test_lease_cleanup_keeps_its_original_identity_after_discovery_changes(co):
