@@ -35,7 +35,7 @@ Cloud RTSP starts were refused with `ERR_STM_003` while the Qubo app kept playin
 
 ## Limits
 
-- After the timing fix, playback in Home Assistant's stream engine was checked with synthetic video only. The test login had expired before it could be repeated with the camera. Nothing was run in an installed Home Assistant.
+- The timing fix was developed against synthetic video in Home Assistant's stream engine. The owner later reported 0.5.0 working in their installed Home Assistant. That report did not say which route, quality or output was in use, and no diagnostics were collected.
 - Low quality was received from the camera, but not through the shared bridge.
 - If Home Assistant is off for more than about an hour, the saved login may expire and need signing in again.
 - Direct video on the camera's own network has not been tested.
