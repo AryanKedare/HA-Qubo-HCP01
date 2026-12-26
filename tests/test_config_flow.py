@@ -8,11 +8,11 @@ replaced. All credentials below are deliberately fictitious.
 from collections.abc import Iterable
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import aiohttp
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, SOURCE_USER, ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 from homeassistant.helpers.typing import UNDEFINED
@@ -118,7 +118,8 @@ def make_hass(*entries: ConfigEntry) -> SimpleNamespace:
 
 
 def make_flow(
-    hass: SimpleNamespace, *, reauth_entry: ConfigEntry | None = None
+    hass: SimpleNamespace, *, reauth_entry: ConfigEntry | None = None,
+    reconfigure_entry: ConfigEntry | None = None,
 ) -> flow_module.QuboHcp01ConfigFlow:
     flow = flow_module.QuboHcp01ConfigFlow()
     flow.hass = hass
@@ -127,6 +128,8 @@ def make_flow(
     flow.context = {"source": SOURCE_USER}
     if reauth_entry is not None:
         flow.context = {"source": SOURCE_REAUTH, "entry_id": reauth_entry.entry_id}
+    if reconfigure_entry is not None:
+        flow.context = {"source": SOURCE_RECONFIGURE, "entry_id": reconfigure_entry.entry_id}
     return flow
 
 
@@ -375,6 +378,93 @@ async def test_reauth_cannot_replace_the_account(cloud) -> None:
     assert entry.data == entry_data()
     assert hass.config_entries.updates == []
     assert hass.config_entries.reloads == []
+
+
+@pytest.mark.parametrize("method", ["email", "phone"])
+async def test_manual_reconfigure_renews_existing_entry_and_keeps_settings(cloud, method):
+    saved = {**entry_data(), "stream_user_app_ids": {"camera-hcp01": "paired-app_camera-hcp01"}}
+    entry = make_entry(data=saved, options={CONF_QUALITY: "low", "h264_output": "software"})
+    hass = make_hass(entry)
+    flow = make_flow(hass, reconfigure_entry=entry)
+    menu = await flow.async_step_reconfigure()
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["email", "phone"]
+    assert cloud.login_calls == [] and cloud.phone_request_calls == []
+    assert flow._login_device_id == LOGIN_UUID
+    if method == "email":
+        result = await flow.async_step_email(CREDENTIALS)
+    else:
+        await begin_phone(flow)
+        result = await flow.async_step_otp({flow_module.CONF_OTP: "120987"})
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_DEVICE_IDS] == ["camera-hcp01"]
+    assert entry.data[CONF_LOGIN_DEVICE_ID] == LOGIN_UUID
+    assert entry.data["stream_user_app_ids"] == saved["stream_user_app_ids"]
+    assert entry.options == {CONF_QUALITY: "low", "h264_output": "software"}
+    assert CONF_PASSWORD not in entry.data and flow_module.CONF_OTP not in entry.data
+    assert hass.config_entries.reloads == [entry.entry_id]
+    assert cloud.discovery_calls == 0
+
+
+@pytest.mark.parametrize("method", ["email", "phone"])
+async def test_manual_reconfigure_rejects_replacing_the_account(cloud, method):
+    entry = make_entry()
+    hass = make_hass(entry)
+    flow = make_flow(hass, reconfigure_entry=entry)
+    await flow.async_step_reconfigure()
+    with pytest.raises(AbortFlow) as raised:
+        if method == "email":
+            cloud.account_uuid = "different-test-account"
+            await flow.async_step_email(CREDENTIALS)
+        else:
+            cloud.phone_profiles[0]["uuid"] = "different-test-account"
+            await begin_phone(flow)
+            await flow.async_step_otp({flow_module.CONF_OTP: "120987"})
+    assert raised.value.reason == "unique_id_mismatch"
+    assert entry.data == entry_data()
+    assert hass.config_entries.updates == []
+    assert hass.config_entries.reloads == []
+
+
+@pytest.mark.parametrize("failure_stage", ["restore", "discovery", "first_refresh"])
+async def test_setup_auth_failure_starts_real_reauth_even_without_loaded_handler(monkeypatch, failure_stage):
+    import asyncio
+    import homeassistant.config_entries as ha_entries
+    import custom_components.qubo_hcp01 as integration
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+    entry = make_entry()
+    hass = make_hass(entry)
+    tasks = []
+
+    def create_task(coro, name=None, **kwargs):
+        task = asyncio.create_task(coro, name=name)
+        tasks.append(task)
+        return task
+
+    hass.async_create_task = create_task
+    hass.config_entries.flow.async_init = AsyncMock(return_value={"type": FlowResultType.MENU, "flow_id": "new-reauth"})
+    issue = Mock()
+    monkeypatch.setattr(ha_entries.ir, "async_create_issue", issue)
+    monkeypatch.delitem(ha_entries.HANDLERS, DOMAIN, raising=False)
+    client = SimpleNamespace()
+    restore = AsyncMock(side_effect=QuboAuthError("expired")) if failure_stage == "restore" else AsyncMock(return_value=client)
+    coordinator = SimpleNamespace(
+        async_discover=AsyncMock(side_effect=QuboAuthError("expired") if failure_stage == "discovery" else None),
+        async_config_entry_first_refresh=AsyncMock(side_effect=ConfigEntryAuthFailed("Sign in to Qubo again")),
+        async_shutdown=AsyncMock(),
+    )
+    monkeypatch.setattr(integration, "async_make_client", restore)
+    monkeypatch.setattr(integration, "QuboCoordinator", lambda *a: coordinator)
+    with pytest.raises(ConfigEntryAuthFailed, match="Sign in"):
+        await integration.async_setup_entry(hass, entry)
+    await asyncio.gather(*tasks)
+    assert len(tasks) == 1
+    hass.config_entries.flow.async_init.assert_awaited_once()
+    context = hass.config_entries.flow.async_init.await_args.kwargs["context"]
+    assert context["source"] == SOURCE_REAUTH and context["entry_id"] == entry.entry_id
+    issue.assert_called_once()
+    assert issue.call_args.kwargs["config_entry_id"] == entry.entry_id
+    assert (coordinator.async_shutdown.await_count == 1) == (failure_stage != "restore")
 
 
 @pytest.mark.asyncio

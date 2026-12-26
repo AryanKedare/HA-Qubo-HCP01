@@ -21,13 +21,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry) -> bool
     try:
         client = await async_make_client(hass, entry.data)
     except QuboAuthError as err:
+        entry.async_start_reauth(hass)
         raise ConfigEntryAuthFailed("Sign in to Qubo again") from err
     coordinator = QuboCoordinator(hass, entry, client)
     try:
         await coordinator.async_discover()
         await coordinator.async_config_entry_first_refresh()
-    except QuboAuthError as err:
+    except (QuboAuthError, ConfigEntryAuthFailed) as err:
         await coordinator.async_shutdown()
+        entry.async_start_reauth(hass)
+        if isinstance(err, ConfigEntryAuthFailed):
+            raise
         raise ConfigEntryAuthFailed("Sign in to Qubo again") from err
     except (QuboError, UpdateFailed, TimeoutError, ValueError) as err:
         await coordinator.async_shutdown()
