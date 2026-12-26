@@ -98,7 +98,7 @@ async def test_camera_is_initialized_and_defers_cloud_open_to_shared_bridge(brid
     assert entity.supported_features == CameraEntityFeature.STREAM | CameraEntityFeature.ON_OFF
     assert entity.is_on is True
     assert entity.available is True
-    assert entity.stream_options == {"rtsp_transport": "tcp", "use_wallclock_as_timestamps": True}
+    assert entity.stream_options == {"rtsp_transport": "tcp"}
     assert await entity.stream_source() == LOCAL_SOURCE
     co.async_stream_source.assert_not_awaited()
     assert bridge_factory.call_args.kwargs == {"h264_output": "original", "force_hevc": False}

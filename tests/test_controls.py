@@ -160,6 +160,7 @@ def coordinator_without_runtime():
     co._stream_candidates = {}
     co._stream_unreleased = {}
     co._stream_tasks = set()
+    co._app_feeds = {}
     co._closed = False
     co.entry = SimpleNamespace(options={})
     return co

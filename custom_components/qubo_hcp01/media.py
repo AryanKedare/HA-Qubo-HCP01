@@ -11,12 +11,13 @@ import asyncio
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 import io
 import logging
 from math import ceil
 import secrets
 from time import monotonic
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import certifi
@@ -172,18 +173,29 @@ async def async_check_hardware_h264(binary: str, *, timeout: float = 15) -> bool
 
 
 def ffmpeg_arguments(
-    binary: str, source: str, *, force_hevc: bool = True, h264_output: str = "original"
+    binary: str, source: str | None, *, force_hevc: bool = True, h264_output: str = "original"
 ) -> list[str]:
-    """The decoder override must precede -i; -copyinkf is an output option."""
-    parsed = urlsplit(source)
-    if parsed.scheme not in ("rtsp", "rtsps") or not parsed.hostname:
-        raise ValueError("An authenticated RTSP/RTSPS cloud source is required")
+    """The decoder override must precede -i; -copyinkf is an output option.
+
+    Without a source, correctly labeled MPEG-TS from the app route is piped in.
+    """
+    if source is None:
+        force_hevc = False
+        # Probe for one second rather than FFmpeg's default of five.
+        source_arguments = ["-analyzeduration", "1000000", "-f", "mpegts", "-i", "pipe:0"]
+    else:
+        parsed = urlsplit(source)
+        if parsed.scheme not in ("rtsp", "rtsps") or not parsed.hostname:
+            raise ValueError("An authenticated RTSP/RTSPS cloud source is required")
+        source_arguments = [
+            "-rtsp_transport", "tcp", "-timeout", "15000000",
+            "-tls_verify", "1", "-ca_file", certifi.where(),
+            *(["-c:v", "hevc"] if force_hevc else []),
+            "-i", source,
+        ]
     return [
         binary, "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-rtsp_transport", "tcp", "-timeout", "15000000",
-        "-tls_verify", "1", "-ca_file", certifi.where(),
-        *(["-c:v", "hevc"] if force_hevc else []),
-        "-i", source,
+        *source_arguments,
         *(["-c", "copy"] if h264_output == "original" else _h264_arguments(h264_output)),
         *(["-copyinkf"] if force_hevc and h264_output == "original" else []),
         # Repeat PAT/PMT at video frames so newly joined consumers can
@@ -191,6 +203,18 @@ def ffmpeg_arguments(
         "-mpegts_flags", "+pat_pmt_at_frames",
         "-f", "mpegts", "pipe:1",
     ]
+
+
+async def _async_pipe(read: Callable[[], Awaitable[bytes]], stdin: asyncio.StreamWriter) -> None:
+    """Pass app-route media to FFmpeg; closing the pipe lets it finish."""
+    try:
+        while data := await read():
+            stdin.write(data)
+            await stdin.drain()
+    except (ConnectionError, OSError):
+        pass
+    finally:
+        stdin.close()
 
 
 class HevcBridge:
@@ -205,11 +229,15 @@ class HevcBridge:
     # At 64 KiB per chunk this permits up to 4 MiB per local reader.
     _QUEUE_SIZE = 64
 
+    # Qubo counts a closed app-route session against a small limit for about
+    # half a minute. Keep one briefly so that reopening the camera reuses it.
+    _LINGER = 20
+
     def __init__(
         self,
         binary: str,
-        get_source: Callable[[], Awaitable[str | None]],
-        release_source: Callable[[str], Awaitable[None]],
+        get_source: Callable[[], Awaitable[Any]],
+        release_source: Callable[[Any], Awaitable[None]],
         *,
         stall_timeout: float = 15,
         h264_output: str = "original",
@@ -228,6 +256,8 @@ class HevcBridge:
         self._clients: set[asyncio.Task] = set()
         self._subscribers: set[asyncio.Queue[bytes | str | None]] = set()
         self._producer: asyncio.Task | None = None
+        self._lingers = False
+        self._idle_timer: asyncio.TimerHandle | None = None
         self._start_lock = asyncio.Lock()
         self._producer_lock = asyncio.Lock()
         self._retry_at = 0.0
@@ -257,6 +287,24 @@ class HevcBridge:
             assert self.url is not None
             return self.url
 
+    def _viewers_left(self) -> None:
+        """Stop the producer now, or shortly if it uses the app route."""
+        self._stop_idle_timer()
+        if self._lingers:
+            self._idle_timer = asyncio.get_running_loop().call_later(self._LINGER, self._stop_if_idle)
+        else:
+            self._cancel_producer()
+
+    def _stop_idle_timer(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def _stop_if_idle(self) -> None:
+        self._idle_timer = None
+        if not self._subscribers:
+            self._cancel_producer()
+
     async def async_close(self) -> None:
         async with self._start_lock:
             server, self._server = self._server, None
@@ -271,6 +319,7 @@ class HevcBridge:
                 self._cancel_producer()
                 await asyncio.gather(self._producer, return_exceptions=True)
                 self._producer = None
+            self._stop_idle_timer()
             if server is not None:
                 # This waits for open connections, so viewers are ended first.
                 await server.wait_closed()
@@ -325,7 +374,7 @@ class HevcBridge:
             if subscriber is not None:
                 self._subscribers.discard(subscriber)
                 if not self._subscribers:
-                    self._cancel_producer()
+                    self._viewers_left()
             writer.close()
             with suppress(Exception):
                 await asyncio.wait_for(writer.wait_closed(), 5)
@@ -370,6 +419,7 @@ class HevcBridge:
     async def _pump_shared(self) -> None:
         source = None
         process = None
+        feeder = None
         stage = "source"
         reason = None
         error_class = None
@@ -382,16 +432,28 @@ class HevcBridge:
                 self._broadcast("503 Service Unavailable")
                 return
             stage = "producer"
-            argv = ffmpeg_arguments(self.binary, str(source), force_hevc=self.force_hevc, h264_output=self.h264_output)
-            process = await asyncio.create_subprocess_exec(
-                *argv,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
+            # The app route supplies MPEG-TS itself instead of a cloud URL.
+            feed = getattr(source, "read", None)
+            self._lingers = feed is not None
+            if feed is not None and self.h264_output == "original":
+                read = feed
+            else:
+                argv = ffmpeg_arguments(
+                    self.binary, None if feed else str(source),
+                    force_hevc=self.force_hevc, h264_output=self.h264_output,
+                )
+                process = await asyncio.create_subprocess_exec(
+                    *argv,
+                    stdin=asyncio.subprocess.PIPE if feed else asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                if feed is not None:
+                    feeder = asyncio.create_task(_async_pipe(feed, process.stdin))
+                read = partial(process.stdout.read, 65536)
             received_data = False
-            while self._subscribers:
-                chunk = await asyncio.wait_for(process.stdout.read(65536), self.stall_timeout)
+            while self._subscribers or self._lingers:
+                chunk = await asyncio.wait_for(read(), self.stall_timeout)
                 if not chunk:
                     reason = "producer_eof" if received_data else "producer_empty"
                     break
@@ -412,6 +474,10 @@ class HevcBridge:
             reason = f"{stage}_error"
             error_class = type(err).__name__
         finally:
+            self._lingers = False
+            self._stop_idle_timer()
+            if feeder is not None:
+                feeder.cancel()
             if process is not None and process.returncode is None:
                 with suppress(ProcessLookupError):
                     process.terminate()

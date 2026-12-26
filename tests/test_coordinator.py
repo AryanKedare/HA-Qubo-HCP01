@@ -76,6 +76,7 @@ def co(monkeypatch):
     result._stream_unreleased = {}
     result._stream_cleanup_after = {}
     result._stream_tasks = set()
+    result._app_feeds, result._app_locks = {}, {}
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
     result.event_history_status = {}
@@ -257,18 +258,20 @@ async def test_invalid_stream_response_releases_its_new_owned_session(co, value)
 
 async def test_stream_error_keeps_only_safe_status_and_vendor_code(co):
     from qubopy.exceptions import QuboCommandError
+    co.entry.options["video_route"] = "cloud"
     co.devices["cam"].start_stream.side_effect = QuboCommandError("HTTP 429 ERR_STM_123 signed-token https://secret.invalid/path")
     with pytest.raises(HomeAssistantError) as error:
         await co.async_stream_source("cam")
     assert error.value.__suppress_context__
     assert co.stream_diagnostics["cam"] == {
-        "status": "failed", "start_attempts": 1,
+        "status": "failed", "start_attempts": 1, "route": "cloud",
         "last_error": {"error": "QuboCommandError", "http_status": 429, "vendor_code": "ERR_STM_123", "summary": None},
     }
     assert "secret" not in repr(co.stream_diagnostics)
 
 
 async def test_downloaded_stream_diagnostics_match_version_and_exclude_source(co):
+    co.entry.options["video_route"] = "cloud"
     import json
     from pathlib import Path
     from custom_components.qubo_hcp01.diagnostics import async_get_config_entry_diagnostics
@@ -281,7 +284,7 @@ async def test_downloaded_stream_diagnostics_match_version_and_exclude_source(co
     manifest = json.loads((Path(__file__).parents[1] / "custom_components/qubo_hcp01/manifest.json").read_text())
     assert data["integration_version"] == manifest["version"]
     assert data["cameras"][0]["stream"] == {
-        "status": "ready", "start_attempts": 1, "last_error": None,
+        "status": "ready", "start_attempts": 1, "last_error": None, "route": "cloud", "app_connection": {},
         "owned_session_count": 1, "unreleased_session_count": 0, "identity": {"candidate_count": 0, "source": "not_discovered"}, "bridge": {"status": "not_started"},
     }
     assert all(value not in repr(data) for value in ("example.invalid", "rtsps://", "camera-handle"))
@@ -469,6 +472,7 @@ async def test_release_continues_after_the_bridge_stops_waiting(co):
 
 
 async def test_shutdown_stops_viewers_and_releases_an_in_flight_start(co, monkeypatch):
+    co.entry.options["video_route"] = "cloud"
     monkeypatch.setattr("homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown", AsyncMock())
     finish = asyncio.Event()
 
@@ -598,3 +602,27 @@ async def test_shutdown_cancels_coordinator_and_releases_leases_once(co, monkeyp
     assert base_shutdown.await_count == 2
     assert sorted(row[0] for row in stops(co)) == ["one", "two"]
     co.client.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("method, message, calls, works", [
+    ("GET", "HTTP 404: ERR_UNKNOWN_001 - Unable to process your request", 3, True),
+    ("GET", "HTTP 404: ERR_DB_001 - not found", 3, True),
+    ("GET", "HTTP 500: other failure", 1, False),
+    # A command may have reached the camera, so it must not be repeated.
+    ("PUT", "HTTP 404: ERR_UNKNOWN_001 - Unable to process your request", 1, False),
+    ("POST", "HTTP 404: ERR_UNKNOWN_001 - Unable to process your request", 1, False),
+])
+async def test_only_reads_are_repeated_after_random_server_errors(monkeypatch, method, message, calls, works):
+    from qubopy import QuboClient
+    from qubopy.exceptions import QuboCommandError
+    from custom_components.qubo_hcp01 import auth
+    monkeypatch.setattr(auth, "_READ_RETRY_DELAY", 0)
+    request = AsyncMock(side_effect=[QuboCommandError(message), QuboCommandError(message), {"ok": True}])
+    monkeypatch.setattr(QuboClient, "request", request)
+    client = object.__new__(auth.QuboReadRetryClient)
+    if works:
+        assert await client.request(method, "/path") == {"ok": True}
+    else:
+        with pytest.raises(QuboCommandError):
+            await client.request(method, "/path")
+    assert request.await_count == calls

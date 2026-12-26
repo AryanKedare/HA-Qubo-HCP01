@@ -219,7 +219,7 @@ class QuboMediaRecorder:
                     raise HomeAssistantError("The camera did not open a shared stream")
                 args = recording_arguments(
                     self._ffmpeg_binary(), source, ticket.path, duration, ticket.max_bytes,
-                    hevc=camera.force_hevc and video_output_mode(self.entry.options) == "original",
+                    hevc=camera.source_is_hevc and video_output_mode(self.entry.options) == "original",
                 )
                 process = await asyncio.create_subprocess_exec(
                     *args, stdin=asyncio.subprocess.DEVNULL,

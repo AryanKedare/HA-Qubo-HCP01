@@ -53,7 +53,7 @@ async def manager(tmp_path, monkeypatch):
     co = SimpleNamespace(_closed=False, async_update_listeners=Mock(), devices={"cam": None, "second": None})
     value = QuboMediaRecorder(hass, co, entry)
     cam = SimpleNamespace(
-        entity_id="camera.test", is_on=True, force_hevc=True, camera_state=CameraState(),
+        entity_id="camera.test", is_on=True, force_hevc=True, source_is_hevc=True, camera_state=CameraState(),
         async_write_ha_state=Mock(),
         stream_source=AsyncMock(return_value="http://127.0.0.1:1234/private/stream.ts"),
     )

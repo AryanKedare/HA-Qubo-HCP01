@@ -1,6 +1,6 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**, using **qubopy 0.3.6** for account/API operations. Version **0.4.6** adds rejection-aware registered-app selection and a sanitized stream-error summary. The owner's latest diagnostics show a working login and two discovered app identities, but the selected identity is still rejected before video starts. Actual recovery needs a camera test after updating. Offline validation uses Home Assistant **2026.12.3**.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**, using **qubopy 0.3.6** for account/API operations. Version **0.5.0** plays live video and sound over the same route as the Qubo app, so it no longer depends on the cloud stream that fails with `ERR_STM_003`. Offline validation uses Home Assistant **2026.12.3**.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
@@ -45,6 +45,8 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
+Version **0.5.0** connects to the camera the way the Qubo app does and falls back to the cloud stream if that fails. It works when the camera is on another network, carries the camera's sound, and needs no setup. Choose the route under **Configure → Video connection**. Force H.265 is not needed on this route, except to unlock the H.264 outputs. Status reads are also repeated when Qubo's server fails at random. [Findings and limits](evidence/app-video-route-0.5.0.md).
+
 Version **0.4.8** also closes streams with the request the Qubo app uses, because Qubo accepted the 0.4.7 cleanup without freeing the camera's limit. Diagnostics now summarize who Qubo counts as viewers. [Findings and limits](evidence/stream-release-0.4.8.md).
 
 Version **0.4.7** addresses live video stopping with `ERR_STM_003`, which means the camera's stream limit is reached. The integration now closes the sessions it opened when HA stops, reloads or enables privacy, clears its own leftovers when the limit is hit, and retries once. This replaces the identity cooldown from 0.4.6. [Findings and limits](evidence/stream-limit-0.4.7.md).
@@ -69,7 +71,8 @@ Version **0.3.5** added efficient software H.264 output and specific encoder fai
 
 | Feature | Behavior |
 | --- | --- |
-| Cloud video | Authenticated RTSP/RTSPS source; thumbnails generated from the stream. Cached idle streams obtain a fresh URL; failed streams request a replacement with throttling. |
+| App video route | Default. Encrypted H.265 video and AAC sound directly from the camera or through Qubo's relay, without re-encoding. Kept for 20 seconds after the last viewer leaves. |
+| Cloud video | Fallback. Authenticated RTSP/RTSPS source; thumbnails generated from the stream. Cached idle streams obtain a fresh URL; failed streams request a replacement with throttling. |
 | Force HEVC | Optional workaround for H.265 mislabeled H.264. FFmpeg remuxes video and audio over a private loopback connection. |
 | Video output | Original HEVC by default; optional shared 1080p/15 FPS H.264 using efficient software or Pi 4 hardware encoding. A newly selected encoder must pass its test. Select native H.264 in HomeKit only while an H.264 output is enabled. |
 | Privacy | Inverted camera state: privacy on sends `disable`; off sends `enable`. |
@@ -100,7 +103,7 @@ Shadow and fallback-history polling defaults to **60 seconds**, configurable fro
 
 End-to-end HCP01 talkback, Qubo cloud/SD recording browsing/downloads, immediate siren/lullabies/text-to-speech, detection zones, detailed AI configuration, preset tours, account mode management, commissioning and Wi-Fi changes, firmware updates, subscriptions, SD formatting and device removal remain incomplete. See the [investigation and checklist](INVESTIGATION.md) for evidence and outstanding questions.
 
-The **ONVIF Info** row in the APK does not establish that your HCP01 exposes an ONVIF/RTSP server. Local P2P behavior was not reconstructed. Cloud operation was your selected connection approach.
+The **ONVIF Info** row in the APK does not establish that your HCP01 exposes an ONVIF/RTSP server. The app's P2P video route is used from 0.5.0; controls still go through Qubo's cloud.
 
 ## Verify on your camera
 

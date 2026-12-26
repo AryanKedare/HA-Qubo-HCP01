@@ -566,9 +566,9 @@ async def test_options_defaults_and_input_bounds() -> None:
     result = await options.async_step_init()
     schema = result["data_schema"]
     local_defaults = {"record_detections": True, "clip_duration": 30, "relay_url": "", "relay_stream": "qubo_hcp01", "relay_camera": "camera-hcp01", "relay_microphone": False}
-    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "force_hevc": False, "h264_output": "original", **local_defaults}
+    assert schema({}) == {CONF_POLL_INTERVAL: 60, CONF_QUALITY: "high", "video_route": "auto", "force_hevc": False, "h264_output": "original", **local_defaults}
     assert schema({CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low"}) == {
-        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "force_hevc": False, "h264_output": "original", **local_defaults
+        CONF_POLL_INTERVAL: 300, CONF_QUALITY: "low", "video_route": "auto", "force_hevc": False, "h264_output": "original", **local_defaults
     }
     assert schema({"force_hevc": True})["force_hevc"] is True
     for data in (

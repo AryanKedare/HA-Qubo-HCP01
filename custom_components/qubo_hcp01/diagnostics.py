@@ -3,7 +3,7 @@
 from homeassistant.core import HomeAssistant
 
 from . import QuboConfigEntry
-from .const import CONF_FORCE_HEVC, CONF_POLL_INTERVAL, CONF_QUALITY, CONF_CLIP_DURATION, CONF_RELAY_URL, CONF_RELAY_CAMERA, CONF_RELAY_MICROPHONE
+from .const import CONF_FORCE_HEVC, CONF_POLL_INTERVAL, CONF_QUALITY, CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE, CONF_CLIP_DURATION, CONF_RELAY_URL, CONF_RELAY_CAMERA, CONF_RELAY_MICROPHONE
 from .ptz import ptz_available
 from .media import video_output_mode
 
@@ -13,7 +13,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     listener = getattr(coordinator, "detection_listener", None)
     media = getattr(coordinator, "media", None)
     return {
-        "integration_version": "0.4.8",
+        "integration_version": "0.5.0",
+        "video_route": entry.options.get(CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE),
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "hardware_h264": video_output_mode(entry.options) == "pi4",
         "h264_output": video_output_mode(entry.options),
@@ -50,6 +51,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
                     **getattr(coordinator, "stream_diagnostics", {}).get(key, {
                         "status": "not_requested", "start_attempts": 0, "last_error": None,
                     }),
+                    "app_connection": coordinator.app_route_data(key) if hasattr(coordinator, "app_route_data") else {},
                     "owned_session_count": len(getattr(coordinator, "_stream_sessions", {}).get(key, ())),
                     "unreleased_session_count": len(getattr(coordinator, "_stream_unreleased", {}).get(key, ())),
                     "identity": coordinator.stream_identity_data(key),
