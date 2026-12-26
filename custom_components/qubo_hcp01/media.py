@@ -259,23 +259,30 @@ class HevcBridge:
 
     async def async_close(self) -> None:
         async with self._start_lock:
-            if self._server is not None:
-                self._server.close()
-                await self._server.wait_closed()
-                self._server = None
+            server, self._server = self._server, None
+            if server is not None:
+                server.close()
             tasks = list(self._clients)
             for task in tasks:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if self._producer is not None:
-                if not self._producer.done():
-                    self._producer.cancel()
+                self._cancel_producer()
                 await asyncio.gather(self._producer, return_exceptions=True)
                 self._producer = None
+            if server is not None:
+                # This waits for open connections, so viewers are ended first.
+                await server.wait_closed()
             self._subscribers.clear()
             self.url = None
             self._status = "closed"
+
+    def _cancel_producer(self) -> None:
+        """Cancel once; a second cancel would interrupt the lease cleanup."""
+        producer = self._producer
+        if producer is not None and not producer.done() and not producer.cancelling():
+            producer.cancel()
 
     @staticmethod
     async def _reply(writer: asyncio.StreamWriter, status: str, retry_after: int | None = None) -> None:
@@ -317,8 +324,8 @@ class HevcBridge:
         finally:
             if subscriber is not None:
                 self._subscribers.discard(subscriber)
-                if not self._subscribers and self._producer is not None and not self._producer.done():
-                    self._producer.cancel()
+                if not self._subscribers:
+                    self._cancel_producer()
             writer.close()
             with suppress(Exception):
                 await asyncio.wait_for(writer.wait_closed(), 5)

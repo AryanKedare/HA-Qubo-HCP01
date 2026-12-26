@@ -59,6 +59,28 @@ async def async_write_attribute(
     await client.request("PUT", path, json_data=body)
 
 
+async def async_stop_stream(
+    client: QuboClient, device: QuboCamera, *, session_id: str, quality: str,
+    user_app_id: str | None,
+) -> None:
+    """Close one stream session, or every session of one app ID when it is empty.
+
+    The app sends the empty ``appSessionId`` form to clear its own leftovers
+    before it starts again. Unlike the SDK's best-effort helper this raises, so
+    the caller can tell a released session from one that is still open.
+    """
+    sp, unit, camera = (
+        quote(str(item), safe="") for item in (client.sp_id, device.unit_id, device.device_id)
+    )
+    await client.request(
+        "DELETE", f"/stream-manager/api/v2/sp/{sp}/stream/unit/{unit}/device/{camera}",
+        params={
+            "appSessionId": session_id, "type": quality,
+            "userAppID": user_app_id or f"{client.auth.device_id}_{device.device_id}",
+        },
+    )
+
+
 async def async_reboot_camera(client: QuboClient, device: QuboCamera) -> None:
     """Use the app's cloud reboot envelope, without requiring handleName."""
     if not device.unit_id or not device.entity_id or not device.device_id:

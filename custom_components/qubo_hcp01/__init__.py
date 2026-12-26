@@ -5,7 +5,8 @@ from __future__ import annotations
 from qubopy.exceptions import QuboAuthError, QuboError
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.helpers import entity_registry as er
@@ -40,6 +41,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: QuboConfigEntry) -> bool
         await coordinator.async_shutdown()
         raise
     entry.runtime_data = coordinator
+
+    async def _async_stop(_event: Event) -> None:
+        # HA does not unload entries when it stops. Without this, each restart
+        # leaves an open cloud stream counting toward the camera's limit.
+        await coordinator.async_shutdown()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop))
     async_enable_supported_controls(hass, entry, coordinator.devices)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.media.start_setup()

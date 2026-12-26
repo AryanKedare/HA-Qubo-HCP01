@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
 
 import pytest
@@ -349,3 +349,58 @@ async def test_next_viewer_recovers_after_retry_deadline(monkeypatch):
             writer.close()
             await writer.wait_closed()
     release.assert_awaited_once_with(source)
+
+
+async def test_second_cancel_does_not_interrupt_the_lease_release():
+    """Closing right after the last viewer left used to skip the release."""
+    released = []
+    started, terminated, exited = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class Process:
+        returncode = None
+        stdout = SimpleNamespace(read=lambda _size: asyncio.Event().wait())
+
+        def terminate(self):
+            terminated.set()
+
+        async def wait(self):
+            await exited.wait()
+
+    async def spawn(*_args, **_kwargs):
+        started.set()
+        return Process()
+
+    async def release(source):
+        released.append(source)
+
+    bridge = HevcBridge("ffmpeg", AsyncMock(return_value="rtsps://example.invalid/stream"), release)
+    bridge._subscribers.add(asyncio.Queue())
+    with patch("custom_components.qubo_hcp01.media.asyncio.create_subprocess_exec", spawn):
+        bridge._producer = asyncio.create_task(bridge._pump_shared())
+        await started.wait()
+        await asyncio.sleep(0)
+        bridge._cancel_producer()
+        await terminated.wait()
+        closing = asyncio.create_task(bridge.async_close())
+        await asyncio.sleep(0)
+        exited.set()
+        await closing
+    assert released == ["rtsps://example.invalid/stream"]
+
+
+async def test_close_ends_a_connected_viewer_and_releases_its_lease(tmp_path):
+    """wait_closed() waits for open connections, so viewers must be ended first."""
+    binary = tmp_path / "ffmpeg"
+    binary.write_text("#!/bin/sh\nwhile :; do echo 0123456789; sleep 0.02; done\n")
+    binary.chmod(0o700)
+    source = LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="owned")
+    release = AsyncMock()
+    bridge = HevcBridge(str(binary), AsyncMock(return_value=source), release)
+    parsed = urlsplit(await bridge.async_start())
+    reader, writer = await asyncio.open_connection(parsed.hostname, parsed.port)
+    writer.write(f"GET {parsed.path} HTTP/1.0\r\n\r\n".encode())
+    assert b"200 OK" in await reader.readline()
+    await asyncio.wait_for(bridge.async_close(), 3)
+    release.assert_awaited_once_with(source)
+    assert bridge._producer is None
+    writer.close()

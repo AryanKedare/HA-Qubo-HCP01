@@ -45,6 +45,8 @@ This workaround preserves HEVC video and source audio; playback requires an HEVC
 
 ## PTZ, person alerts and iCloud recording
 
+Version **0.4.7** fixes live video stopping with `ERR_STM_003`, which means the camera's stream limit is reached. The integration now closes the sessions it opened when HA stops, reloads or enables privacy, clears its own leftovers when the limit is hit, and retries once. This replaces the identity cooldown from 0.4.6. [Findings and limits](evidence/stream-limit-0.4.7.md).
+
 Version **0.4.6** temporarily sets aside a registered identity rejected with HTTP 400 / ERR_STM_003, so the next normal viewing attempt can use the other discovered same-unit choice. If all registered choices are rejected, cloud calls pause until the cooldown expires. Only an accepted source choice is remembered. Diagnostics add candidate-attempt/cooldown counts and a closed-vocabulary technical error summary with private values removed. [Upstream commit review and remaining test](evidence/upstream-stream-commits-0.4.6.md).
 
 Version **0.4.5** adds **Settings → Devices & services → Qubo HCP01 → existing account entry's ⋮ → Reconfigure** for email/password or phone/SMS sign-in. Use the same Qubo account; cameras, options and remembered stream choices are retained. Update and restart HA first so the new action is registered. Setup authentication failures also explicitly start HA's reauthentication flow. See [sign-in instructions](FEATURES.md#sign-in-again).

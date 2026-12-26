@@ -18,6 +18,14 @@ from custom_components.qubo_hcp01.coordinator import QuboCoordinator, stream_err
 from custom_components.qubo_hcp01.state import Attribute, CameraState, DetectionTracker
 
 
+def stops(co):
+    """Return (session, quality, app ID) for each stream DELETE sent."""
+    return [
+        (call.kwargs["params"]["appSessionId"], call.kwargs["params"]["type"], call.kwargs["params"]["userAppID"])
+        for call in co.client.request.await_args_list if call.args[0] == "DELETE"
+    ]
+
+
 async def test_real_ha_coordinator_constructor_and_shutdown(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     entry = ConfigEntry(
@@ -43,7 +51,11 @@ def co(monkeypatch):
         side_effect=lambda entry, **kwargs: setattr(entry, "data", kwargs["data"])
     )))
     result.entry = SimpleNamespace(data={}, options={}, async_start_reauth=Mock())
-    result.client = SimpleNamespace(auth=SimpleNamespace(), close=AsyncMock(), get_all_devices=AsyncMock(return_value=[]))
+    result.client = SimpleNamespace(
+        auth=SimpleNamespace(device_id="login"), close=AsyncMock(), get_all_devices=AsyncMock(return_value=[]),
+        sp_id="SP", request=AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator._STREAM_RETRY_DELAY", 0)
     result.devices = {"cam": SimpleNamespace(refresh=AsyncMock(
         return_value=DeviceShadow(reported={"cameraFunction": {"state": "enable"}})
     ), start_stream=AsyncMock(return_value=LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="session")),
@@ -58,9 +70,9 @@ def co(monkeypatch):
     result.stream_user_app_ids = {}
     result.stream_identity_diagnostics = {}
     result._stream_candidates = {}
-    result._stream_rejected_until = {}
-    result._stream_candidates_tried = {}
-    result._identity_refresh_after = 0
+    result._stream_unreleased = {}
+    result._stream_cleanup_after = {}
+    result._stream_tasks = set()
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
     result.event_history_status = {}
@@ -203,15 +215,15 @@ async def test_stream_source_preserves_url_and_tracks_session(co):
 
 async def test_bridge_releases_only_its_exact_owned_cloud_session(co):
     source = await co.async_stream_source("cam")
-    co.devices["cam"].stop_stream.return_value = True
     await co.async_release_stream("cam", source)
-    co.devices["cam"].stop_stream.assert_awaited_once_with(app_session_id="session", quality="high", user_app_id=None)
+    assert co.client.request.await_args.args == ("DELETE", "/stream-manager/api/v2/sp/SP/stream/unit/unit/device/cam")
+    assert stops(co) == [("session", "high", "login_cam")]
     assert co._stream_sessions["cam"] == set()
 
 
 async def test_unknown_lease_does_not_stop_another_stream(co):
     await co.async_release_stream("cam", "rtsps://example.invalid/no-metadata")
-    co.devices["cam"].stop_stream.assert_not_awaited()
+    co.client.request.assert_not_awaited()
 
 
 async def test_stream_uses_discovered_paired_app_identity(co):
@@ -229,11 +241,10 @@ async def test_bad_stream_response_is_rejected(co):
 @pytest.mark.parametrize("value", ["", "file:///private/secret", "rtsps://[invalid"])
 async def test_invalid_stream_response_releases_its_new_owned_session(co, value):
     co.devices["cam"].start_stream.return_value = LiveStreamUrl(value, app_session_id="new-invalid-session")
-    co.devices["cam"].stop_stream.return_value = True
     co._stream_sessions = {"cam": {"other-session"}}
     with pytest.raises(HomeAssistantError, match="usable stream"):
         await co.async_stream_source("cam")
-    co.devices["cam"].stop_stream.assert_awaited_once_with(app_session_id="new-invalid-session", quality="high")
+    assert stops(co) == [("new-invalid-session", "high", "login_cam")]
     assert co._stream_sessions["cam"] == {"other-session"}
     assert co.stream_diagnostics["cam"]["last_error"]["error"] == "invalid_source"
     assert "secret" not in repr(co.stream_diagnostics)
@@ -266,7 +277,7 @@ async def test_downloaded_stream_diagnostics_match_version_and_exclude_source(co
     assert data["integration_version"] == manifest["version"]
     assert data["cameras"][0]["stream"] == {
         "status": "ready", "start_attempts": 1, "last_error": None,
-        "owned_session_count": 1, "identity": {"candidate_count": 0, "source": "not_discovered", "candidates_tried": 0, "quarantined_count": 0, "all_rejected": False, "retry_in_seconds": 0}, "bridge": {"status": "not_started"},
+        "owned_session_count": 1, "unreleased_session_count": 0, "identity": {"candidate_count": 0, "source": "not_discovered"}, "bridge": {"status": "not_started"},
     }
     assert all(value not in repr(data) for value in ("example.invalid", "rtsps://", "camera-handle"))
 
@@ -287,83 +298,176 @@ async def test_multiple_registered_apps_are_selected_and_success_is_remembered(c
     assert co.stream_identity_diagnostics["cam"]["source"] == "remembered"
 
 
-async def test_stream_rejection_refreshes_identity_for_next_attempt_only(co, monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.monotonic", lambda: clock[0])
-    from qubopy.exceptions import QuboCommandError
-    error = QuboCommandError("HTTP 400 ERR_STM_003 private-response")
-    co.devices["cam"].start_stream.side_effect = error
-    co.client.get_all_devices.return_value = [app("MobileApp_registered"), app("MobileApp_other", "other-unit")]
-    with pytest.raises(HomeAssistantError):
-        await co.async_stream_source("cam")
-    assert co.stream_user_app_ids == {"cam": "registered_cam"}
-    co.client.get_all_devices.assert_awaited_once()
-    assert co.devices["cam"].start_stream.await_count == 1
-    with pytest.raises(HomeAssistantError):
-        await co.async_stream_source("cam")
-    co.client.get_all_devices.assert_awaited_once()
-    assert co.entry.data == {}  # Rejected source acquisitions are not remembered.
-    clock[0] += 61
-    co.devices["cam"].start_stream.side_effect = None
-    await co.async_stream_source("cam")
-    assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "registered_cam"
+LIMIT = "Qubo API error (HTTP 400: ERR_STM_003 - Device stream limit reached) on POST https://secret.invalid/path"
 
 
-async def test_rejected_registered_app_moves_to_other_candidate_and_remembers_success(co):
+def limited(*results):
     from qubopy.exceptions import QuboCommandError
+    return [QuboCommandError(LIMIT) if item is LIMIT else item for item in results]
+
+
+async def test_stream_limit_clears_only_our_sessions_then_retries_once(co):
     co._select_stream_identity("cam", [app("MobileApp_one"), app("MobileApp_two"), app("MobileApp_other", "other-unit")])
-    co._identity_refresh_after = float("inf")
     source = LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="session")
-    co.devices["cam"].start_stream.side_effect = [QuboCommandError("HTTP 400: ERR_STM_003 - User app rejected"), source, source]
-    with pytest.raises(HomeAssistantError):
-        await co.async_stream_source("cam")
-    assert co.devices["cam"].start_stream.await_count == 1
-    assert co.stream_user_app_ids["cam"] == "two_cam"
+    co.devices["cam"].start_stream.side_effect = limited(LIMIT, source)
     assert await co.async_stream_source("cam") is source
-    assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "two_cam"
-    assert co.entry.data["stream_user_app_ids"] == {"cam": "two_cam"}
-    assert await co.async_stream_source("cam") is source
-    assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "two_cam"
-    assert co.stream_identity_data("cam")["candidates_tried"] == 2
-    assert co.stream_identity_data("cam")["quarantined_count"] == 0
+    # Every ID ends in the camera ID; the phone app's bare ID is never sent.
+    assert stops(co) == [
+        ("", quality, identity) for identity in ("one_cam", "two_cam", "login_cam") for quality in ("low", "high")
+    ]
+    assert [call.kwargs["user_app_id"] for call in co.devices["cam"].start_stream.await_args_list] == ["one_cam", "one_cam"]
+    info = co.stream_diagnostics["cam"]
+    assert info["status"] == "ready" and info["last_error"] is None
+    assert info["stale_cleanup"] == {"accepted": 6, "nothing_open": 0, "failed": 0, "recovered": True}
 
 
-async def test_all_rejected_apps_pause_calls_then_retry_after_cooldown(co, monkeypatch):
+async def test_persistent_limit_is_named_and_does_not_block_or_rotate_later_attempts(co, monkeypatch, caplog):
     from qubopy.exceptions import QuboCommandError
     clock = [100.0]
     monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.monotonic", lambda: clock[0])
     co._select_stream_identity("cam", [app("MobileApp_one"), app("MobileApp_two")])
-    co._identity_refresh_after = float("inf")
-    co.devices["cam"].start_stream.side_effect = QuboCommandError("HTTP 400: ERR_STM_003 - Stream session rejected")
-    for _ in range(2):
-        with pytest.raises(HomeAssistantError):
-            await co.async_stream_source("cam")
+    start = co.devices["cam"].start_stream
+    start.side_effect = QuboCommandError(LIMIT)
     for _ in range(3):
-        assert await co.async_stream_source("cam") is None
-    assert co.devices["cam"].start_stream.await_count == 2
-    assert co.stream_identity_data("cam")["all_rejected"]
-    assert co.stream_identity_data("cam")["retry_in_seconds"] == 60
-    assert co.entry.data == {}
-    clock[0] += 61
+        with pytest.raises(HomeAssistantError, match="limit"):
+            await co.async_stream_source("cam")
+    # One cleanup and retry, then plain attempts until the cooldown ends.
+    assert start.await_count == 4 and len(stops(co)) == 6
+    assert {call.kwargs["user_app_id"] for call in start.await_args_list} == {"one_cam"}
+    info = co.stream_diagnostics["cam"]
+    assert info["status"] == "stream_limit_reached"
+    assert info["last_error"]["summary"] == "device stream limit reached"
+    assert info["stale_cleanup"]["recovered"] is False
+    assert caplog.text.count("stream limit is reached") == 1
+    assert "secret" not in caplog.text and co.entry.data == {}
+    clock[0] += 121
     with pytest.raises(HomeAssistantError):
         await co.async_stream_source("cam")
-    assert co.devices["cam"].start_stream.await_count == 3
+    assert len(stops(co)) == 12
+
+
+@pytest.mark.parametrize("message", ["HTTP 404: ERR_STM_005 - Session closed", "HTTP 500"])
+async def test_no_retry_when_cleanup_closed_nothing(co, message):
+    from qubopy.exceptions import QuboCommandError
+    co.devices["cam"].start_stream.side_effect = limited(LIMIT)
+    co.client.request.side_effect = QuboCommandError(message)
+    with pytest.raises(HomeAssistantError, match="limit"):
+        await co.async_stream_source("cam")
+    assert co.devices["cam"].start_stream.await_count == 1
+    key = "nothing_open" if "005" in message else "failed"
+    assert co.stream_diagnostics["cam"]["stale_cleanup"][key] == 2
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_viewer_leaving_during_start_does_not_orphan_the_session(co, cancel_first):
+    begin, finish = asyncio.Event(), asyncio.Event()
+
+    async def start(**_kwargs):
+        begin.set()
+        await finish.wait()
+        return LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="late")
+
+    co.devices["cam"].start_stream = start
+    viewer = asyncio.create_task(co.async_stream_source("cam"))
+    await begin.wait()
+    if not cancel_first:
+        finish.set()
+    viewer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await viewer
+    finish.set()
+    while co._stream_tasks:
+        await asyncio.wait(set(co._stream_tasks))
+    assert stops(co) == [("late", "high", "login_cam")]
+    assert co._stream_sessions["cam"] == set()
+
+
+async def test_failed_release_is_retried_before_the_next_start(co):
+    source = await co.async_stream_source("cam")
+    co.client.request.side_effect = QuboConnectionError("offline")
+    await co.async_release_stream("cam", source)
+    assert co._stream_unreleased == {"cam": {"session"}} and co._stream_sessions == {"cam": {"session"}}
+    co.client.request.side_effect = None
+    co.devices["cam"].start_stream.return_value = LiveStreamUrl("rtsps://example.invalid/new", app_session_id="new")
+    await co.async_stream_source("cam")
+    assert [row[0] for row in stops(co)] == ["session", "session"]
+    assert co._stream_unreleased == {"cam": set()} and co._stream_sessions == {"cam": {"new"}}
+
+
+async def test_session_already_closed_by_qubo_counts_as_released(co):
+    from qubopy.exceptions import QuboCommandError
+    source = await co.async_stream_source("cam")
+    co.client.request.side_effect = QuboCommandError("HTTP 400: ERR_STM_005 - Session closed")
+    await co.async_release_stream("cam", source)
+    assert co._stream_sessions == {"cam": set()} and not co._stream_unreleased.get("cam")
+
+
+async def test_release_continues_after_the_bridge_stops_waiting(co):
+    source = await co.async_stream_source("cam")
+    async with co._locks["cam"]:  # For example, a slow pan command.
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(co.async_release_stream("cam", source), 0.01)
+        assert stops(co) == []
+    await asyncio.wait(set(co._stream_tasks))
+    assert stops(co) == [("session", "high", "login_cam")]
+
+
+async def test_shutdown_stops_viewers_and_releases_an_in_flight_start(co, monkeypatch):
+    monkeypatch.setattr("homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown", AsyncMock())
+    finish = asyncio.Event()
+
+    async def start(**_kwargs):
+        await finish.wait()
+        return LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="late")
+
+    co.devices["cam"].start_stream = start
+    viewer = asyncio.create_task(co.async_stream_source("cam"))
+    await asyncio.sleep(0)
+
+    async def stop_media():
+        viewer.cancel()
+        finish.set()
+
+    co.media = SimpleNamespace(async_close=AsyncMock(), cameras={"cam": SimpleNamespace(async_stop_media=stop_media)})
+    await co.async_shutdown()
+    assert stops(co) == [("late", "high", "login_cam")]
+    co.client.close.assert_awaited_once()
+    assert await co.async_stream_source("cam") is None
+
+
+async def test_home_assistant_stop_shuts_the_coordinator_down(monkeypatch):
+    """HA stops without unloading entries, so setup must listen for it."""
+    import custom_components.qubo_hcp01 as integration
+    co = SimpleNamespace(
+        async_discover=AsyncMock(), async_config_entry_first_refresh=AsyncMock(), async_shutdown=AsyncMock(),
+        async_start_detections=AsyncMock(), devices={}, media=SimpleNamespace(start_setup=Mock()),
+    )
+    monkeypatch.setattr(integration, "async_make_client", AsyncMock())
+    monkeypatch.setattr(integration, "QuboCoordinator", Mock(return_value=co))
+    monkeypatch.setattr(integration, "async_enable_supported_controls", Mock())
+    listen = Mock(return_value="unsubscribe")
+    hass = SimpleNamespace(bus=SimpleNamespace(async_listen_once=listen), config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()))
+    entry = SimpleNamespace(data={}, async_on_unload=Mock(), async_start_reauth=Mock())
+    assert await integration.async_setup_entry(hass, entry)
+    event, stop = listen.call_args.args
+    assert event == "homeassistant_stop"
+    entry.async_on_unload.assert_called_once_with("unsubscribe")
+    await stop(None)
+    co.async_shutdown.assert_awaited_once()
 
 
 @pytest.mark.parametrize("kind,message", [
-    ("command", "HTTP 429: ERR_STM_003 - Limit exceeded"),
+    ("command", "HTTP 429"),
     ("command", "HTTP 400: ERR_STM_004 - Invalid request"),
     ("auth", "HTTP 403"),
 ])
-async def test_other_errors_do_not_rotate_registered_identity(co, kind, message):
+async def test_other_errors_do_not_clear_sessions_or_retry(co, kind, message):
     from qubopy.exceptions import QuboCommandError
     co._select_stream_identity("cam", [app("MobileApp_one"), app("MobileApp_two")])
     co.devices["cam"].start_stream.side_effect = QuboAuthError(message) if kind == "auth" else QuboCommandError(message)
     with pytest.raises(HomeAssistantError):
         await co.async_stream_source("cam")
-    assert co.stream_user_app_ids["cam"] == "one_cam"
-    assert co.stream_identity_data("cam")["quarantined_count"] == 0
-    co.client.get_all_devices.assert_not_awaited()
+    assert co.devices["cam"].start_stream.await_count == 1 and stops(co) == []
     assert co.entry.async_start_reauth.call_count == (1 if kind == "auth" else 0)
 
 
@@ -385,9 +489,8 @@ async def test_lease_cleanup_keeps_its_original_identity_after_discovery_changes
     co.stream_user_app_ids = {"cam": "first_cam"}
     source = await co.async_stream_source("cam")
     co.stream_user_app_ids = {"cam": "second_cam"}
-    co.devices["cam"].stop_stream.return_value = True
     await co.async_release_stream("cam", source)
-    co.devices["cam"].stop_stream.assert_awaited_once_with(app_session_id="session", quality="high", user_app_id="first_cam")
+    assert stops(co) == [("session", "high", "first_cam")]
 
 
 async def test_write_uses_reported_confirmation_not_optimistic_state(co, monkeypatch):
@@ -437,5 +540,5 @@ async def test_shutdown_cancels_coordinator_and_releases_leases_once(co, monkeyp
     await co.async_shutdown()
     await co.async_shutdown()
     assert base_shutdown.await_count == 2
-    assert co.devices["cam"].stop_stream.await_count == 2
+    assert sorted(row[0] for row in stops(co)) == ["one", "two"]
     co.client.close.assert_awaited_once()

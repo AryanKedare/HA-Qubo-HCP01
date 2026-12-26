@@ -1,5 +1,11 @@
 # Offline validation
 
+## Stream limit recovery and session release (0.4.7)
+
+The full local suite passed **371 integration tests** against HA 2026.12.3 on Python 3.14.0 (HA's declared minimum version check was bypassed), with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. The connected-viewer close test fails on 0.4.6 and passes on 0.4.7.
+
+A local fake stream manager with a two-session limit was used through the real qubopy client. With two leftover sessions, 0.4.6 got no source and 0.4.7 recovered. With both slots held by other IDs, 0.4.7 left them open and reported the limit. The fake server's behavior is an assumption; no Qubo request was sent and no camera was tested. [Evidence and limits](evidence/stream-limit-0.4.7.md).
+
 ## Rejected registered-app failover and upstream review (0.4.6)
 
 The full local suite passed **361 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. New cases reject one discovered same-unit candidate, accept and remember the other, retain that successful choice for later starts, pause SDK calls while all candidates are on cooldown, retry after expiry, preserve unrelated/authentication error behavior and remove private values from a closed-vocabulary error summary.

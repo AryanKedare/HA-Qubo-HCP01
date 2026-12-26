@@ -1,6 +1,6 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.6**, validated offline against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.7**, validated offline against HA **2026.12.3**.
 
 ## Sign in again
 
@@ -10,11 +10,11 @@ Authentication failures during token restoration, discovery or the first state r
 
 ## Stream failures
 
-In 0.4.6, a discovered app identity rejected with HTTP 400 / ERR_STM_003 is placed on a 60-second cooldown. The next normal viewing attempt chooses an eligible registered app from the same unit. If every discovered choice is on cooldown, no additional cloud start is sent until one becomes eligible. The existing shared producer/backoff remains in control; there is one start request per producer attempt, no generated-ID trial loop, and no change of identity for unrelated HTTP/authentication errors.
+`ERR_STM_003` means the camera's stream limit is reached; the Qubo app shows "Video Limit reached" for it. Version 0.4.7 closes sessions the integration left open and tries once more, at most every two minutes. It also releases streams when HA stops, reloads or turns privacy on. Earlier versions misread this code as a rejected app identity. [Evidence and limits](evidence/stream-limit-0.4.7.md).
 
-`stream.identity` now reports `candidates_tried`, `quarantined_count`, `all_rejected` and a cooldown countdown, without IDs. `stream.last_error.summary` retains only a fixed vocabulary of technical words from the backend message, with unknown/quoted/private values replaced by `[redacted]`. It is a troubleshooting hint, not a verbatim response or an official error-code definition. If video still fails, provide only the new `stream` diagnostic object after an attempt.
+If `stream.status` stays `stream_limit_reached`, close live view in the Qubo app and on every other phone, tablet or TV, then open the camera in HA again. `stream.stale_cleanup` counts cleanup requests that Qubo accepted, that found nothing open and that failed; `recovered` shows whether the second start worked. `stream.unreleased_session_count` counts sessions still waiting to be closed.
 
-Version 0.4.4 fixes the selection path that returned no paired identity whenever multiple registered apps were found. It prefers a previously successful choice, then this login's app if actually registered, then a stable choice from the camera's own unit. It never uses another unit's discovered app. Only the successful registered choice is saved privately in the existing config entry; identifiers are omitted from diagnostics. `stream.identity` reports only the candidate count and selection source. An ERR_STM_003 response can refresh discovery at most once per minute for the next attempt; it does not trigger a loop through arbitrary IDs. A remembered app removed from current discovery is not replayed. [Evidence and tests](evidence/stream-identity-0.4.4.md).
+`stream.last_error.summary` keeps only a fixed vocabulary of technical words from the backend message, with other values replaced by `[redacted]`. `stream.identity` reports the registered-app count and selection source, without IDs. The integration prefers a previously successful app, then this login's app if registered, then a stable choice from the camera's own unit.
 
 If Apple Home and HA both lose video while Qubo still works, update/restart HA and try opening the camera once. Leave the Qubo app's live view closed during this comparison. Allow up to 60 seconds between new attempts after repeated failures. Existing HomeKit pairing can be retained.
 
