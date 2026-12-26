@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
 import logging
@@ -47,6 +48,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self.devices: dict[str, QuboCamera] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._stream_sessions: dict[str, set[str]] = {}
+        self.stream_diagnostics: dict[str, dict] = {}
         self.stream_user_app_ids: dict[str, str] = {}
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
@@ -221,29 +223,61 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
 
     async def async_stream_source(self, device_id: str) -> str | None:
         """Mint a fresh cloud URL when HA opens/reconnects its shared stream."""
+        info = self.stream_diagnostics.setdefault(device_id, {
+            "status": "not_requested", "start_attempts": 0, "last_error": None,
+        })
         state = self.data.get(device_id)
         if state is None or not state.available:
+            info["status"] = "camera_unavailable"
             return None
         if as_bool(state.get("cameraFunction", "state")) is not True:
+            info["status"] = "privacy_or_unknown"
             return None
         async with self._locks[device_id]:
             try:
+                info["status"] = "starting"
+                info["start_attempts"] += 1
                 async with asyncio.timeout(30):
                     kwargs = {"quality": self.entry.options.get(CONF_QUALITY, "high")}
                     if identity := self.stream_user_app_ids.get(device_id):
                         kwargs["user_app_id"] = identity
                     url = await self.devices[device_id].start_stream(**kwargs)
-                parsed = urlsplit(str(url))
-                if parsed.scheme not in ("rtsp", "rtsps") or not parsed.hostname:
-                    raise HomeAssistantError("Qubo did not return a usable stream URL")
-                if session_id := getattr(url, "app_session_id", None):
+                session_id = getattr(url, "app_session_id", None)
+                if session_id:
                     self._stream_sessions.setdefault(device_id, set()).add(session_id)
+                try:
+                    parsed = urlsplit(str(url))
+                    usable = parsed.scheme in ("rtsp", "rtsps") and bool(parsed.hostname)
+                except ValueError:
+                    usable = False
+                if not usable:
+                    info["status"] = "failed"
+                    info["last_error"] = {"error": "invalid_source", "http_status": None, "vendor_code": None}
+                    # The SDK may mint a lease even with an empty/invalid URL.
+                    # The bridge cannot release a source it never received.
+                    if session_id:
+                        with suppress(QuboError, TimeoutError):
+                            async with asyncio.timeout(5):
+                                stopped = await self.devices[device_id].stop_stream(
+                                    app_session_id=session_id, **kwargs,
+                                )
+                                if stopped:
+                                    self._stream_sessions[device_id].discard(session_id)
+                    raise HomeAssistantError("Qubo did not return a usable stream URL")
+                info["status"] = "ready"
+                info["last_error"] = None
                 return url
             except QuboAuthError as err:
+                info["status"] = "authentication_required"
+                info["last_error"] = {"error": "QuboAuthError", "http_status": None, "vendor_code": None}
                 self.entry.async_start_reauth(self.hass)
-                raise HomeAssistantError("Qubo sign-in is required") from err
+                raise HomeAssistantError("Qubo sign-in is required") from None
             except (QuboError, TimeoutError) as err:
-                raise HomeAssistantError("The Qubo live stream could not be opened") from err
+                status = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
+                code = re.search(r"\bERR_STM_\d{3}\b", str(err))
+                info["status"] = "failed"
+                info["last_error"] = {"error": type(err).__name__, "http_status": int(status[1]) if status else None, "vendor_code": code[0] if code else None}
+                raise HomeAssistantError("The Qubo live stream could not be opened") from None
             finally:
                 async_persist_tokens(self.hass, self.entry, self.client.auth)
 

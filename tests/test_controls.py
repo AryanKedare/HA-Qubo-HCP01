@@ -155,6 +155,7 @@ def coordinator_without_runtime():
     co.data = {"cam": CameraState({("cameraFunction", "state"): Attribute("disable")})}
     co._locks = {"cam": asyncio.Lock()}
     co._stream_sessions = {}
+    co.stream_diagnostics = {}
     co.entry = SimpleNamespace(options={})
     return co
 

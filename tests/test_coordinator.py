@@ -51,6 +51,7 @@ def co(monkeypatch):
     result._listeners = {}
     result._locks = {"cam": asyncio.Lock()}
     result._stream_sessions = {}
+    result.stream_diagnostics = {}
     result.stream_user_app_ids = {}
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
@@ -215,6 +216,51 @@ async def test_bad_stream_response_is_rejected(co):
     co.devices["cam"].start_stream.return_value = "file:///private/file"
     with pytest.raises(HomeAssistantError, match="usable stream"):
         await co.async_stream_source("cam")
+
+
+@pytest.mark.parametrize("value", ["", "file:///private/secret", "rtsps://[invalid"])
+async def test_invalid_stream_response_releases_its_new_owned_session(co, value):
+    co.devices["cam"].start_stream.return_value = LiveStreamUrl(value, app_session_id="new-invalid-session")
+    co.devices["cam"].stop_stream.return_value = True
+    co._stream_sessions = {"cam": {"other-session"}}
+    with pytest.raises(HomeAssistantError, match="usable stream"):
+        await co.async_stream_source("cam")
+    co.devices["cam"].stop_stream.assert_awaited_once_with(app_session_id="new-invalid-session", quality="high")
+    assert co._stream_sessions["cam"] == {"other-session"}
+    assert co.stream_diagnostics["cam"]["last_error"]["error"] == "invalid_source"
+    assert "secret" not in repr(co.stream_diagnostics)
+
+
+async def test_stream_error_keeps_only_safe_status_and_vendor_code(co):
+    from qubopy.exceptions import QuboCommandError
+    co.devices["cam"].start_stream.side_effect = QuboCommandError("HTTP 429 ERR_STM_123 signed-token https://secret.invalid/path")
+    with pytest.raises(HomeAssistantError) as error:
+        await co.async_stream_source("cam")
+    assert error.value.__suppress_context__
+    assert co.stream_diagnostics["cam"] == {
+        "status": "failed", "start_attempts": 1,
+        "last_error": {"error": "QuboCommandError", "http_status": 429, "vendor_code": "ERR_STM_123"},
+    }
+    assert "secret" not in repr(co.stream_diagnostics)
+
+
+async def test_downloaded_stream_diagnostics_match_version_and_exclude_source(co):
+    import json
+    from pathlib import Path
+    from custom_components.qubo_hcp01.diagnostics import async_get_config_entry_diagnostics
+    co.devices["cam"].model = "HCP01"
+    co.devices["cam"].device_id = "cam"
+    co.devices["cam"].entity_id = "entity"
+    co.last_update_success = True
+    await co.async_stream_source("cam")
+    data = await async_get_config_entry_diagnostics(None, SimpleNamespace(runtime_data=co, options={}))
+    manifest = json.loads((Path(__file__).parents[1] / "custom_components/qubo_hcp01/manifest.json").read_text())
+    assert data["integration_version"] == manifest["version"]
+    assert data["cameras"][0]["stream"] == {
+        "status": "ready", "start_attempts": 1, "last_error": None,
+        "owned_session_count": 1, "bridge": {"status": "not_started"},
+    }
+    assert all(value not in repr(data) for value in ("example.invalid", "rtsps://", "camera-handle"))
 
 
 async def test_write_uses_reported_confirmation_not_optimistic_state(co, monkeypatch):
