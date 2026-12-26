@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import asyncio
 
 from homeassistant.components.camera import CameraEntityFeature
+from homeassistant.exceptions import HomeAssistantError
 import pytest
 
 from custom_components.qubo_hcp01.camera import QuboCloudCamera, QuboRelayCamera, async_setup_entry
@@ -39,6 +40,49 @@ async def test_camera_power_uses_privacy_api_and_closes_media_on_off():
     assert entity.is_on
     await entity.async_turn_on()
     assert co.async_write.await_args.args == ("cam", "cameraFunction", "state", "enable")
+
+
+async def test_direct_mjpeg_image_fallback_uses_shared_ha_stream(monkeypatch):
+    co = SimpleNamespace(devices={"cam": SimpleNamespace(model="HCP01", name="Test")}, data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})}, last_update_success=True)
+    entity = QuboCloudCamera(co, "cam")
+    stream = SimpleNamespace(async_get_image=AsyncMock(return_value=b"jpeg"))
+    create = AsyncMock(return_value=stream)
+    monkeypatch.setattr(entity, "async_create_stream", create)
+    assert await entity.async_camera_image(width=320, height=180) == b"jpeg"
+    stream.async_get_image.assert_awaited_once_with(width=320, height=180, wait_for_next_keyframe=False)
+    co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("disable")})
+    assert await entity.async_camera_image() is None
+    assert create.await_count == 1
+
+
+@pytest.mark.parametrize("error", [HomeAssistantError("private source error"), TimeoutError()])
+async def test_failed_mjpeg_fallback_returns_no_image_without_base_notimplemented(monkeypatch, error):
+    co = SimpleNamespace(devices={"cam": SimpleNamespace(model="HCP01", name="Test")}, data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})}, last_update_success=True)
+    entity = QuboCloudCamera(co, "cam")
+    monkeypatch.setattr(entity, "async_create_stream", AsyncMock(side_effect=error))
+    assert await entity.async_camera_image() is None
+
+
+async def test_real_ha_mjpeg_fallback_does_not_raise_http_500(monkeypatch):
+    import aiohttp
+    from aiohttp import web
+    co = SimpleNamespace(devices={"cam": SimpleNamespace(model="HCP01", name="Test")}, data={"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})}, last_update_success=True)
+    entity = QuboCloudCamera(co, "cam")
+    monkeypatch.setattr(entity, "async_create_stream", AsyncMock(side_effect=HomeAssistantError("source unavailable")))
+    app = web.Application()
+    app.router.add_get("/preview", entity.handle_async_mjpeg_stream)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"http://127.0.0.1:{port}/preview") as response:
+                assert response.status == 200
+                assert await response.read() == b""
+    finally:
+        await runner.cleanup()
 
 
 async def test_camera_is_initialized_and_defers_cloud_open_to_shared_bridge(bridge_factory):

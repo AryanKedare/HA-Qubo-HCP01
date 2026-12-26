@@ -1,5 +1,11 @@
 # Offline validation
 
+## Multiple registered apps and MJPEG fallback (0.4.4)
+
+The full local suite passed **347 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. New cases cover stable selection with multiple same-unit apps, remembered/registered-login preference, exclusion of removed or other-unit choices, saving only a successful source choice, bounded discovery refresh after HTTP 400 / ERR_STM_003 and teardown using the original session identity. Image tests cover the shared-stream JPEG fallback, privacy/error handling and a loopback request through HA's inherited MJPEG handler without the former NotImplementedError/HTTP 500.
+
+The owner supplied diagnostics showing ERR_STM_003 and no paired identity, and confirms multiple Qubo app sessions. This matches the former selection guard's loss of every candidate when more than one existed. The actual registered candidate count and restored video still need an owner test after updating. No live camera/account or HomeKit pairing was accessed by development tests.
+
 ## Stream recovery and diagnostics (0.4.3)
 
 The full local suite passed **338 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. New loopback tests verify that concurrent local retries make one cloud attempt, repeated failures back off at 5/10/20/40/60 seconds, and a fresh source succeeds after the deadline. They verify cancellation/lease cleanup and that signed source/error text is absent from bridge logs/diagnostics. Coordinator tests cover cleanup of only the newly minted unusable session, fixed HTTP/vendor-code diagnostics and the downloaded diagnostics version matching the manifest.
