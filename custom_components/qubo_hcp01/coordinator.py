@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import timedelta
 import logging
 import re
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -23,11 +24,11 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .auth import async_persist_tokens
 from .api import async_fetch_event_history, async_reboot_camera, async_write_attribute
 from .recordings import QuboMediaRecorder
-from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, DOMAIN
+from .const import CONF_DEVICE_IDS, CONF_POLL_INTERVAL, CONF_QUALITY, CONF_STREAM_USER_APP_IDS, DOMAIN
 from .detections import QuboDetectionListener
 from .ptz import PTZ_COMMANDS, async_send_ptz, ptz_available
 from .state import CameraState, Detection, DetectionTracker, as_bool, parse_shadow, supported_model
-from .stream_identity import stream_user_app_id
+from .stream_identity import stream_user_app_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,8 +49,11 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self.devices: dict[str, QuboCamera] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._stream_sessions: dict[str, set[str]] = {}
+        self._stream_session_bindings: dict[tuple[str, str], dict] = {}
         self.stream_diagnostics: dict[str, dict] = {}
         self.stream_user_app_ids: dict[str, str] = {}
+        self.stream_identity_diagnostics: dict[str, dict] = {}
+        self._identity_refresh_after = 0.0
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
         self.event_history_status: dict[str, str] = {}
@@ -76,10 +80,49 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             raise UpdateFailed("A selected HCP01 was not returned by cloud discovery")
         self._locks = {key: asyncio.Lock() for key in self.devices}
         self._detection_trackers = {key: DetectionTracker() for key in self.devices}
-        self.stream_user_app_ids = {
-            key: identity for key, device in self.devices.items()
-            if (identity := stream_user_app_id(devices, device)) is not None
-        }
+        for key in self.devices:
+            self._select_stream_identity(key, devices)
+        self._identity_refresh_after = monotonic() + 60
+
+    def _select_stream_identity(self, device_id: str, discovered: list) -> None:
+        device = self.devices[device_id]
+        saved = self.entry.data.get(CONF_STREAM_USER_APP_IDS, {})
+        saved = saved if isinstance(saved, dict) else {}
+        candidates = stream_user_app_ids(discovered, device)
+        remembered = saved.get(device_id)
+        preferred = remembered if remembered in candidates else self.stream_user_app_ids.get(device_id)
+        login = getattr(self.client.auth, "device_id", None)
+        candidates = stream_user_app_ids(discovered, device, preferred=preferred, login_device_id=login)
+        if candidates:
+            identity = candidates[0]
+            self.stream_user_app_ids[device_id] = identity
+            source = "remembered" if identity == remembered else "registered_login" if identity == f"{login}_{device_id}" else "discovered"
+        else:
+            self.stream_user_app_ids.pop(device_id, None)
+            source = "sdk_default"
+        self.stream_identity_diagnostics[device_id] = {"candidate_count": len(candidates), "source": source}
+
+    async def _async_refresh_stream_identity(self, device_id: str) -> None:
+        if monotonic() < self._identity_refresh_after:
+            return
+        self._identity_refresh_after = monotonic() + 60
+        try:
+            async with asyncio.timeout(15):
+                discovered = await self.client.get_all_devices()
+            self._select_stream_identity(device_id, discovered)
+        except (QuboError, TimeoutError):
+            # Keep the original stream error; discovery may also be unavailable.
+            return
+
+    def _remember_stream_identity(self, device_id: str) -> None:
+        if not (identity := self.stream_user_app_ids.get(device_id)):
+            return
+        saved = self.entry.data.get(CONF_STREAM_USER_APP_IDS, {})
+        saved = saved if isinstance(saved, dict) else {}
+        if saved.get(device_id) != identity:
+            self.hass.config_entries.async_update_entry(self.entry, data={
+                **self.entry.data, CONF_STREAM_USER_APP_IDS: {**saved, device_id: identity},
+            })
 
     async def async_start_detections(self) -> None:
         """Start monitor telemetry in the background after entities are ready."""
@@ -245,6 +288,9 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                 session_id = getattr(url, "app_session_id", None)
                 if session_id:
                     self._stream_sessions.setdefault(device_id, set()).add(session_id)
+                    self._stream_session_bindings[(device_id, session_id)] = {
+                        "quality": kwargs["quality"], "user_app_id": kwargs.get("user_app_id"),
+                    }
                 try:
                     parsed = urlsplit(str(url))
                     usable = parsed.scheme in ("rtsp", "rtsps") and bool(parsed.hostname)
@@ -263,9 +309,11 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                                 )
                                 if stopped:
                                     self._stream_sessions[device_id].discard(session_id)
+                                    self._stream_session_bindings.pop((device_id, session_id), None)
                     raise HomeAssistantError("Qubo did not return a usable stream URL")
                 info["status"] = "ready"
                 info["last_error"] = None
+                self._remember_stream_identity(device_id)
                 return url
             except QuboAuthError as err:
                 info["status"] = "authentication_required"
@@ -277,6 +325,8 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                 code = re.search(r"\bERR_STM_\d{3}\b", str(err))
                 info["status"] = "failed"
                 info["last_error"] = {"error": type(err).__name__, "http_status": int(status[1]) if status else None, "vendor_code": code[0] if code else None}
+                if status and status[1] == "400" and code and code[0] == "ERR_STM_003":
+                    await self._async_refresh_stream_identity(device_id)
                 raise HomeAssistantError("The Qubo live stream could not be opened") from None
             finally:
                 async_persist_tokens(self.hass, self.entry, self.client.auth)
@@ -289,13 +339,16 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         async with self._locks[device_id]:
             try:
                 async with asyncio.timeout(5):
+                    binding = self._stream_session_bindings.get((device_id, session_id), {
+                        "quality": self.entry.options.get(CONF_QUALITY, "high"),
+                        "user_app_id": self.stream_user_app_ids.get(device_id),
+                    })
                     stopped = await self.devices[device_id].stop_stream(
-                        app_session_id=session_id,
-                        quality=self.entry.options.get(CONF_QUALITY, "high"),
-                        user_app_id=self.stream_user_app_ids.get(device_id),
+                        app_session_id=session_id, **binding,
                     )
                 if stopped:
                     self._stream_sessions.get(device_id, set()).discard(session_id)
+                    self._stream_session_bindings.pop((device_id, session_id), None)
             finally:
                 async_persist_tokens(self.hass, self.entry, self.client.auth)
 
@@ -315,10 +368,13 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                     for session_id in sessions:
                         await self.devices[key].stop_stream(
                             app_session_id=session_id,
-                            quality=self.entry.options.get(CONF_QUALITY, "high"),
-                            user_app_id=self.stream_user_app_ids.get(key),
+                            **self._stream_session_bindings.get((key, session_id), {
+                                "quality": self.entry.options.get(CONF_QUALITY, "high"),
+                                "user_app_id": self.stream_user_app_ids.get(key),
+                            }),
                         )
         except (QuboError, TimeoutError):
             pass
         self._stream_sessions.clear()
+        self._stream_session_bindings.clear()
         await self.client.close()

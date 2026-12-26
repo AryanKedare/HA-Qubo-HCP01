@@ -1,8 +1,8 @@
-"""Account discovery must not select an arbitrary mobile app identity."""
+"""Registered same-unit apps retain a stable choice across discovery changes."""
 
 from types import SimpleNamespace
 
-from custom_components.qubo_hcp01.stream_identity import stream_user_app_id
+from custom_components.qubo_hcp01.stream_identity import stream_user_app_id, stream_user_app_ids
 
 
 def device(name, unit="home"):
@@ -17,8 +17,21 @@ def test_one_app_in_same_unit():
     assert stream_user_app_id([device("MobileApp_paired")], camera()) == "paired_camera"
 
 
-def test_multiple_same_unit_app_identities_are_ambiguous():
-    assert stream_user_app_id([device("MobileApp_one"), device("MobileApp_two")], camera()) is None
+def test_multiple_registered_apps_do_not_fall_back_to_an_unregistered_id():
+    apps = [device("MobileApp_two"), device("MobileApp_one")]
+    assert stream_user_app_id(apps, camera()) == "one_camera"
+    assert stream_user_app_id(apps[::-1], camera()) == "one_camera"
+
+
+def test_remembered_registered_identity_survives_additional_phone():
+    apps = [device("MobileApp_one"), device("MobileApp_two")]
+    assert stream_user_app_ids(apps, camera(), preferred="two_camera") == ("two_camera", "one_camera")
+
+
+def test_registered_login_identity_is_preferred_and_missing_ids_are_ignored():
+    apps = [device("MobileApp_one"), device("MobileApp_two")]
+    assert stream_user_app_ids(apps, camera(), login_device_id="two")[0] == "two_camera"
+    assert stream_user_app_ids(apps, camera(), preferred="revoked_camera", login_device_id="unregistered") == ("one_camera", "two_camera")
 
 
 def test_duplicate_records_do_not_create_false_ambiguity():

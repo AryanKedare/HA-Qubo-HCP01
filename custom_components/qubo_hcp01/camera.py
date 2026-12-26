@@ -49,6 +49,18 @@ class QuboCloudCamera(QuboEntity, Camera):
     def use_stream_for_stills(self) -> bool:
         return True
 
+    async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
+        """Serve the direct MJPEG fallback through the existing shared stream."""
+        if not self.is_on or not self.camera_state.available:
+            return None
+        try:
+            async with asyncio.timeout(10):
+                if stream := await self.async_create_stream():
+                    return await stream.async_get_image(width=width, height=height, wait_for_next_keyframe=False)
+        except (HomeAssistantError, TimeoutError):
+            pass
+        return None
+
     @property
     def is_on(self) -> bool:
         return as_bool(self.camera_state.get("cameraFunction", "state")) is True

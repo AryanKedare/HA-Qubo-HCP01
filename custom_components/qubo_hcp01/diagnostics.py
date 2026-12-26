@@ -13,7 +13,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     listener = getattr(coordinator, "detection_listener", None)
     media = getattr(coordinator, "media", None)
     return {
-        "integration_version": "0.4.3",
+        "integration_version": "0.4.4",
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "hardware_h264": video_output_mode(entry.options) == "pi4",
         "h264_output": video_output_mode(entry.options),
@@ -51,6 +51,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
                         "status": "not_requested", "start_attempts": 0, "last_error": None,
                     }),
                     "owned_session_count": len(getattr(coordinator, "_stream_sessions", {}).get(key, ())),
+                    "identity": getattr(coordinator, "stream_identity_diagnostics", {}).get(key, {"candidate_count": 0, "source": "not_discovered"}),
                     "bridge": media.cameras[key].stream_diagnostic_data() if media is not None and key in media.cameras else {"status": "not_started"},
                 },
                 "recording_enabled": media.enabled_for(key) if media is not None else False,

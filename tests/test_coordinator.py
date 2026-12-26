@@ -39,20 +39,25 @@ def co(monkeypatch):
     monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_persist_tokens", Mock())
     monkeypatch.setattr("custom_components.qubo_hcp01.coordinator.async_write_attribute", AsyncMock())
     result = object.__new__(QuboCoordinator)
-    result.hass = SimpleNamespace()
-    result.entry = SimpleNamespace(options={}, async_start_reauth=Mock())
-    result.client = SimpleNamespace(auth=SimpleNamespace(), close=AsyncMock())
+    result.hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=Mock(
+        side_effect=lambda entry, **kwargs: setattr(entry, "data", kwargs["data"])
+    )))
+    result.entry = SimpleNamespace(data={}, options={}, async_start_reauth=Mock())
+    result.client = SimpleNamespace(auth=SimpleNamespace(), close=AsyncMock(), get_all_devices=AsyncMock(return_value=[]))
     result.devices = {"cam": SimpleNamespace(refresh=AsyncMock(
         return_value=DeviceShadow(reported={"cameraFunction": {"state": "enable"}})
     ), start_stream=AsyncMock(return_value=LiveStreamUrl("rtsps://example.invalid/stream", app_session_id="session")),
-        stop_stream=AsyncMock(), unit_id="unit", info=SimpleNamespace(extra_data={"handleName": "handle"}),
+        stop_stream=AsyncMock(), unit_id="unit", entity_id="entity", device_id="cam", info=SimpleNamespace(extra_data={"handleName": "handle"}),
         send_service_command=AsyncMock(), write_attribute=AsyncMock())}
     result.data = {"cam": CameraState({("cameraFunction", "state"): Attribute("enable")})}
     result._listeners = {}
     result._locks = {"cam": asyncio.Lock()}
     result._stream_sessions = {}
+    result._stream_session_bindings = {}
     result.stream_diagnostics = {}
     result.stream_user_app_ids = {}
+    result.stream_identity_diagnostics = {}
+    result._identity_refresh_after = 0
     result._detection_trackers = {"cam": DetectionTracker()}
     result.events_available = {}
     result.event_history_status = {}
@@ -258,9 +263,53 @@ async def test_downloaded_stream_diagnostics_match_version_and_exclude_source(co
     assert data["integration_version"] == manifest["version"]
     assert data["cameras"][0]["stream"] == {
         "status": "ready", "start_attempts": 1, "last_error": None,
-        "owned_session_count": 1, "bridge": {"status": "not_started"},
+        "owned_session_count": 1, "identity": {"candidate_count": 0, "source": "not_discovered"}, "bridge": {"status": "not_started"},
     }
     assert all(value not in repr(data) for value in ("example.invalid", "rtsps://", "camera-handle"))
+
+
+def app(name, unit="unit"):
+    return SimpleNamespace(info=SimpleNamespace(name=name, unit_uuid=unit))
+
+
+async def test_multiple_registered_apps_are_selected_and_success_is_remembered(co):
+    co.entry.data = {"keep_setting": True}
+    co._select_stream_identity("cam", [app("MobileApp_two"), app("MobileApp_one")])
+    assert co.stream_user_app_ids == {"cam": "one_cam"}
+    assert co.stream_identity_diagnostics["cam"] == {"candidate_count": 2, "source": "discovered"}
+    await co.async_stream_source("cam")
+    assert co.entry.data == {"keep_setting": True, "stream_user_app_ids": {"cam": "one_cam"}}
+    co._select_stream_identity("cam", [app("MobileApp_zero"), app("MobileApp_one")])
+    assert co.stream_user_app_ids["cam"] == "one_cam"
+    assert co.stream_identity_diagnostics["cam"]["source"] == "remembered"
+
+
+async def test_stream_rejection_refreshes_identity_for_next_attempt_only(co):
+    from qubopy.exceptions import QuboCommandError
+    error = QuboCommandError("HTTP 400 ERR_STM_003 private-response")
+    co.devices["cam"].start_stream.side_effect = error
+    co.client.get_all_devices.return_value = [app("MobileApp_registered"), app("MobileApp_other", "other-unit")]
+    with pytest.raises(HomeAssistantError):
+        await co.async_stream_source("cam")
+    assert co.stream_user_app_ids == {"cam": "registered_cam"}
+    co.client.get_all_devices.assert_awaited_once()
+    assert co.devices["cam"].start_stream.await_count == 1
+    with pytest.raises(HomeAssistantError):
+        await co.async_stream_source("cam")
+    co.client.get_all_devices.assert_awaited_once()
+    assert co.entry.data == {}  # Rejected source acquisitions are not remembered.
+    co.devices["cam"].start_stream.side_effect = None
+    await co.async_stream_source("cam")
+    assert co.devices["cam"].start_stream.await_args.kwargs["user_app_id"] == "registered_cam"
+
+
+async def test_lease_cleanup_keeps_its_original_identity_after_discovery_changes(co):
+    co.stream_user_app_ids = {"cam": "first_cam"}
+    source = await co.async_stream_source("cam")
+    co.stream_user_app_ids = {"cam": "second_cam"}
+    co.devices["cam"].stop_stream.return_value = True
+    await co.async_release_stream("cam", source)
+    co.devices["cam"].stop_stream.assert_awaited_once_with(app_session_id="session", quality="high", user_app_id="first_cam")
 
 
 async def test_write_uses_reported_confirmation_not_optimistic_state(co, monkeypatch):
