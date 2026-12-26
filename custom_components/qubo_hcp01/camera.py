@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import QuboConfigEntry
 from .entity import QuboEntity
-from .const import CONF_FORCE_HEVC, CONF_RELAY_URL, CONF_RELAY_STREAM, CONF_RELAY_CAMERA, CONF_RELAY_MICROPHONE
+from .const import CONF_FORCE_HEVC, CONF_RELAY_URL, CONF_RELAY_STREAM, CONF_RELAY_CAMERA, CONF_RELAY_MICROPHONE, CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE
 from .media import HevcBridge, video_output_mode
 from .relay import QuboRelayController
 from .state import as_bool
@@ -34,7 +34,13 @@ class QuboCloudCamera(QuboEntity, Camera):
     def __init__(self, coordinator, device_id: str) -> None:
         Camera.__init__(self)
         QuboEntity.__init__(self, coordinator, device_id, "camera")
-        self.stream_options = {"rtsp_transport": "tcp", "use_wallclock_as_timestamps": True}
+        self.stream_options = {"rtsp_transport": "tcp"}
+        entry = getattr(coordinator, "entry", None)
+        if entry and entry.options.get(CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE) == "cloud":
+            # The app route has accurate times of its own. Replacing them with
+            # arrival times gives frames sent together the same time, and HA's
+            # stream worker then rejects the video.
+            self.stream_options["use_wallclock_as_timestamps"] = True
         self._source_lock = asyncio.Lock()
         self._last_source_refresh = float("-inf")
         self._source_task: asyncio.Task | None = None
@@ -44,6 +50,13 @@ class QuboCloudCamera(QuboEntity, Camera):
     def force_hevc(self) -> bool:
         entry = getattr(self.coordinator, "entry", None)
         return bool(entry and entry.options.get(CONF_FORCE_HEVC, False))
+
+    @property
+    def source_is_hevc(self) -> bool:
+        """The app route reports its codec; the cloud route depends on the option."""
+        detect = getattr(self.coordinator, "stream_is_hevc", None)
+        actual = detect(self.device_id) if detect is not None else None
+        return self.force_hevc if actual is None else actual
 
     @property
     def use_stream_for_stills(self) -> bool:

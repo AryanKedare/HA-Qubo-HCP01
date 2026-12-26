@@ -19,11 +19,11 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
-from qubopy import QuboAuth, QuboClient
+from qubopy import QuboAuth
 from qubopy.exceptions import QuboAuthError, QuboConnectionError, QuboError
 import voluptuous as vol
 
-from .auth import token_data
+from .auth import QuboReadRetryClient, token_data
 from .media import async_probe_h264, video_output_mode
 from .relay import async_validate_relay, validate_relay_stream_name, validate_relay_url
 from .state import supported_model
@@ -34,6 +34,9 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_QUALITY,
     CONF_FORCE_HEVC,
+    CONF_VIDEO_ROUTE,
+    DEFAULT_VIDEO_ROUTE,
+    VIDEO_ROUTES,
     CONF_RECORD_DETECTIONS,
     CONF_RECORD_DISABLED,
     CONF_CLIP_DURATION,
@@ -194,7 +197,7 @@ class QuboHcp01ConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         self._abort_if_unique_id_configured()
-        client = QuboClient(auth=auth, session=async_get_clientsession(self.hass))
+        client = QuboReadRetryClient(auth=auth, session=async_get_clientsession(self.hass))
         try:
             devices = await client.get_all_devices()
         finally:
@@ -459,6 +462,12 @@ class QuboHcp01OptionsFlow(OptionsFlowWithReload):
                         CONF_QUALITY,
                         default=defaults.get(CONF_QUALITY, DEFAULT_QUALITY),
                     ): vol.In(STREAM_QUALITIES),
+                    vol.Optional(
+                        CONF_VIDEO_ROUTE,
+                        default=defaults.get(CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE),
+                    ): selector.SelectSelector(selector.SelectSelectorConfig(
+                        options=list(VIDEO_ROUTES), translation_key="video_route",
+                    )),
                     vol.Optional(
                         CONF_FORCE_HEVC,
                         default=defaults.get(CONF_FORCE_HEVC, False),

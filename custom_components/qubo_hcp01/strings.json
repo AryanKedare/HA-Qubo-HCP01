@@ -99,6 +99,7 @@
         "data": {
           "poll_interval": "Update interval in seconds (30\u2013300)",
           "quality": "Live video quality",
+          "video_route": "Video connection",
           "force_hevc": "Force H.265/HEVC (mislabeled HCP01 streams)",
           "h264_output": "Video output",
           "record_detections": "Save new detection clips to HA",
@@ -132,6 +133,13 @@
     }
   },
   "selector": {
+    "video_route": {
+      "options": {
+        "auto": "Automatic (Qubo app connection, then cloud stream)",
+        "app": "Qubo app connection only",
+        "cloud": "Cloud stream only"
+      }
+    },
     "h264_output": {
       "options": {
         "original": "Original HEVC (HomeKit transcodes)",

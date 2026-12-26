@@ -1,13 +1,15 @@
 """Restore and persist this integration's own Qubo cloud session."""
 
+import asyncio
 from collections.abc import Mapping
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from qubopy import QuboAuth, QuboClient
-from qubopy.exceptions import QuboAuthError
+from qubopy.exceptions import QuboAuthError, QuboError
 
 from .const import (
     CONF_ACCESS_TOKEN,
@@ -16,6 +18,30 @@ from .const import (
     CONF_REFRESH_TOKEN,
     CONF_USER_UUID,
 )
+
+
+# Qubo fails otherwise valid reads at random with these, often several times in a
+# row. The SDK hides that during discovery and simply returns no cameras.
+_RANDOM_ERROR = re.compile(r"\bERR_(?:UNKNOWN|DB)_001\b")
+_READ_TRIES = 20
+_READ_RETRY_DELAY = 0.5
+
+
+class QuboReadRetryClient(QuboClient):
+    """Repeat reads after a random server error. Commands are sent only once."""
+
+    async def request(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        tries = _READ_TRIES if method.upper() == "GET" else 1
+        while True:
+            try:
+                return await super().request(method, *args, **kwargs)
+            except QuboAuthError:
+                raise
+            except QuboError as err:
+                tries -= 1
+                if not tries or not _RANDOM_ERROR.search(str(err)):
+                    raise
+            await asyncio.sleep(_READ_RETRY_DELAY)
 
 
 def token_data(auth: QuboAuth) -> dict[str, Any]:
@@ -56,7 +82,7 @@ async def async_make_client(
         user_uuid=user_uuid,
         expires_at=entry_data.get(CONF_EXPIRES_AT),
     )
-    return QuboClient(auth=auth, session=session)
+    return QuboReadRetryClient(auth=auth, session=session)
 
 
 @callback

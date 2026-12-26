@@ -1,12 +1,18 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.4.8**, validated offline against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.5.0**, validated offline against HA **2026.12.3**.
 
 ## Sign in again
 
 After updating to 0.4.5 and restarting HA, open **Settings → Devices & services → Qubo HCP01**, then the **⋮ menu beside the existing account entry → Reconfigure**. Choose Email and password or Phone and SMS code and sign in to the same account. Opening the menu sends no SMS; a phone sign-in requests a code only when you submit the phone form. HA updates and reloads the existing entry after successful sign-in, preserving cameras, video options and remembered stream choices. Passwords and SMS codes are not saved.
 
 Authentication failures during token restoration, discovery or the first state refresh now explicitly start HA's reauthentication flow. The direct Reconfigure action is available when you need to renew sign-in yourself. [Implementation and cold-start regression](evidence/manual-signin-0.4.5.md).
+
+## Video connection
+
+From 0.5.0 the camera opens over the Qubo app's own route, with sound, and falls back to the cloud stream. **Configure → Video connection** can limit it to one of them. In diagnostics, `stream.route` shows which was used, `stream.app_route` its last result, and `stream.app_connection` live packet counts.
+
+If `stream.app_route.last_error` is `viewer_limit`, too many app sessions were open or recently closed. Wait half a minute, or close live view on other phones. `no_connection` means the camera did not answer; `no_video` means it answered but sent nothing playable. [Findings and limits](evidence/app-video-route-0.5.0.md).
 
 ## Stream failures
 
