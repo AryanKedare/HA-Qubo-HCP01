@@ -13,7 +13,9 @@ from contextlib import suppress
 from dataclasses import dataclass
 import io
 import logging
+from math import ceil
 import secrets
+from time import monotonic
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -228,7 +230,22 @@ class HevcBridge:
         self._producer: asyncio.Task | None = None
         self._start_lock = asyncio.Lock()
         self._producer_lock = asyncio.Lock()
+        self._retry_at = 0.0
+        self._failures = 0
+        self._attempts = 0
+        self._status = "idle"
+        self._last_failure: dict | None = None
         self.url: str | None = None
+
+    def diagnostic_data(self) -> dict:
+        """Fixed labels and counts only; no source URL, argv or stderr."""
+        return {
+            "status": self._status,
+            "producer_attempts": self._attempts,
+            "consecutive_failures": self._failures,
+            "retry_in_seconds": max(0, ceil(self._retry_at - monotonic())),
+            "last_failure": self._last_failure,
+        }
 
     async def async_start(self) -> str:
         async with self._start_lock:
@@ -236,6 +253,7 @@ class HevcBridge:
                 self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=8192)
                 port = self._server.sockets[0].getsockname()[1]
                 self.url = f"http://127.0.0.1:{port}{self._path}"
+                self._status = "idle"
             assert self.url is not None
             return self.url
 
@@ -257,10 +275,12 @@ class HevcBridge:
                 self._producer = None
             self._subscribers.clear()
             self.url = None
+            self._status = "closed"
 
     @staticmethod
-    async def _reply(writer: asyncio.StreamWriter, status: str) -> None:
-        writer.write(f"HTTP/1.0 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".encode())
+    async def _reply(writer: asyncio.StreamWriter, status: str, retry_after: int | None = None) -> None:
+        retry = f"Retry-After: {retry_after}\r\n" if retry_after is not None else ""
+        writer.write(f"HTTP/1.0 {status}\r\nConnection: close\r\nContent-Length: 0\r\n{retry}\r\n".encode())
         await asyncio.wait_for(writer.drain(), 5)
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -284,6 +304,9 @@ class HevcBridge:
                 if producer is not None and (producer.done() or producer.cancelling()):
                     await asyncio.gather(producer, return_exceptions=True)
                     self._producer = None
+                if self._producer is None and (remaining := self._retry_at - monotonic()) > 0:
+                    await self._reply(writer, "503 Service Unavailable", ceil(remaining))
+                    return
                 subscriber = asyncio.Queue(maxsize=self._QUEUE_SIZE)
                 self._subscribers.add(subscriber)
                 if self._producer is None:
@@ -340,11 +363,18 @@ class HevcBridge:
     async def _pump_shared(self) -> None:
         source = None
         process = None
+        stage = "source"
+        reason = None
+        error_class = None
+        self._attempts += 1
+        self._status = "starting"
         try:
             source = await self.get_source()
             if not source:
+                reason = "source_unavailable"
                 self._broadcast("503 Service Unavailable")
                 return
+            stage = "producer"
             argv = ffmpeg_arguments(self.binary, str(source), force_hevc=self.force_hevc, h264_output=self.h264_output)
             process = await asyncio.create_subprocess_exec(
                 *argv,
@@ -356,21 +386,24 @@ class HevcBridge:
             while self._subscribers:
                 chunk = await asyncio.wait_for(process.stdout.read(65536), self.stall_timeout)
                 if not chunk:
-                    _LOGGER.warning(
-                        "HCP01 HEVC media producer closed (%s)",
-                        "after video data" if received_data else "before video data",
-                    )
+                    reason = "producer_eof" if received_data else "producer_empty"
                     break
                 received_data = True
+                self._status = "streaming"
+                self._failures = 0
+                self._retry_at = 0
+                self._last_failure = None
                 self._broadcast(chunk)
         except asyncio.CancelledError:
             raise
         except TimeoutError:
-            _LOGGER.warning("HCP01 HEVC media producer timed out")
+            reason = f"{stage}_timeout"
+            error_class = "TimeoutError"
         except Exception as err:
             # FFmpeg/vendor errors can contain signed URLs. Never log argv or
             # exception text, and send no cloud details to the HTTP consumer.
-            _LOGGER.warning("HCP01 HEVC media producer failed (%s)", type(err).__name__)
+            reason = f"{stage}_error"
+            error_class = type(err).__name__
         finally:
             if process is not None and process.returncode is None:
                 with suppress(ProcessLookupError):
@@ -385,4 +418,16 @@ class HevcBridge:
             if source is not None:
                 with suppress(Exception):
                     await asyncio.wait_for(self.release_source(source), 5)
+            if reason is not None:
+                self._failures += 1
+                delay = min(60, 5 * 2 ** min(self._failures - 1, 4))
+                self._retry_at = monotonic() + delay
+                self._status = "backoff"
+                self._last_failure = {
+                    "reason": reason, "error": error_class,
+                    "return_code": process.returncode if process is not None else None,
+                }
+                _LOGGER.warning("Qubo video retry in %s seconds (%s, %s)", delay, reason, error_class or "no exception")
+            else:
+                self._status = "idle"
             self._broadcast(None)

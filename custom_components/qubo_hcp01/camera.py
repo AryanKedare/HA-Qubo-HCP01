@@ -74,8 +74,10 @@ class QuboCloudCamera(QuboEntity, Camera):
         return (
             super().available
             and as_bool(self.camera_state.get("cameraFunction", "state")) is not None
-            and (not self.is_on or self.stream is None or self.stream.available)
         )
+
+    def stream_diagnostic_data(self) -> dict:
+        return self._hevc_bridge.diagnostic_data() if self._hevc_bridge else {"status": "not_started"}
 
     async def stream_source(self) -> str | None:
         if self._hevc_bridge is None:

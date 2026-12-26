@@ -13,7 +13,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     listener = getattr(coordinator, "detection_listener", None)
     media = getattr(coordinator, "media", None)
     return {
-        "integration_version": "0.4.1",
+        "integration_version": "0.4.3",
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "hardware_h264": video_output_mode(entry.options) == "pi4",
         "h264_output": video_output_mode(entry.options),
@@ -46,6 +46,13 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
                 "event_history_records": getattr(coordinator, "event_history_records", {}).get(key),
                 "event_history_events_emitted": getattr(coordinator, "event_history_events_emitted", {}).get(key, 0),
                 "has_paired_stream_identity": key in coordinator.stream_user_app_ids,
+                "stream": {
+                    **getattr(coordinator, "stream_diagnostics", {}).get(key, {
+                        "status": "not_requested", "start_attempts": 0, "last_error": None,
+                    }),
+                    "owned_session_count": len(getattr(coordinator, "_stream_sessions", {}).get(key, ())),
+                    "bridge": media.cameras[key].stream_diagnostic_data() if media is not None and key in media.cameras else {"status": "not_started"},
+                },
                 "recording_enabled": media.enabled_for(key) if media is not None else False,
                 "recording_status": media.state(key).status if media is not None else "not_started",
                 "has_saved_clip": bool(media.state(key).last_video) if media is not None else False,

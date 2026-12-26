@@ -64,7 +64,8 @@ async def test_camera_is_initialized_and_defers_cloud_open_to_shared_bridge(brid
     # A stopped stream must not block turning a privacy-disabled camera on.
     assert entity.available is True
     co.data["cam"] = CameraState({("cameraFunction", "state"): Attribute("enable")})
-    assert entity.available is False
+    # Keep controls and a fresh viewing attempt accessible after a media failure.
+    assert entity.available is True
     entity.stream = None
     co.data["cam"] = CameraState()
     assert entity.available is False

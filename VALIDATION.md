@@ -1,5 +1,11 @@
 # Offline validation
 
+## Stream recovery and diagnostics (0.4.3)
+
+The full local suite passed **338 integration tests** against HA 2026.12.3, with one upstream HA/aiohttp deprecation warning; **13 HA-free standalone tests** also passed. New loopback tests verify that concurrent local retries make one cloud attempt, repeated failures back off at 5/10/20/40/60 seconds, and a fresh source succeeds after the deadline. They verify cancellation/lease cleanup and that signed source/error text is absent from bridge logs/diagnostics. Coordinator tests cover cleanup of only the newly minted unusable session, fixed HTTP/vendor-code diagnostics and the downloaded diagnostics version matching the manifest.
+
+The owner's log shows 767 generic source failures while state polling continues; HA and Apple Home fail while Qubo still works, and reloading the integration did not restore video. These tests do not identify or resolve an unknown live cloud error. The owner must attempt live video after updating and provide `data.cameras[0].stream` if it still fails. No live camera/account or HomeKit pairing was accessed.
+
 ## Standalone local tester
 
 The [local tester](standalone/README.md) passed **12 separate tests** in a fresh Python **3.14.0** environment with **Home Assistant absent**. These include actual PyAV decoding of a generated MPEG-4 fixture, JPEG conversion, loopback HTTP preview, private token-file permissions, sanitized reports, privacy/PTZ envelopes and stream cleanup on failure. A subprocess also blocks all HA imports while running `doctor`.

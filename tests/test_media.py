@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from qubopy.models import LiveStreamUrl
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.qubo_hcp01.media import HevcBridge, ffmpeg_arguments
 
@@ -275,3 +276,76 @@ def test_homekit_reader_has_bounded_burst_capacity():
         bridge._broadcast(b"\x47" + bytes(187))
     assert subscriber in bridge._subscribers
     assert subscriber.qsize() == 32
+
+
+async def test_failed_source_is_shared_and_retries_are_bounded(monkeypatch, caplog):
+    clock = [100.0]
+    monkeypatch.setattr("custom_components.qubo_hcp01.media.monotonic", lambda: clock[0])
+    source = AsyncMock(side_effect=HomeAssistantError("https://secret.invalid/token signed-secret"))
+    bridge = HevcBridge("ffmpeg", source, AsyncMock())
+    url = await bridge.async_start()
+
+    async def request():
+        reader, writer = await connect(url)
+        try:
+            return await asyncio.wait_for(reader.read(), 2)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    try:
+        for attempt, delay in enumerate([5, 10, 20, 40, 60, 60, 60], 1):
+            response = await request()
+            assert b"502 Bad Gateway" in response
+            data = bridge.diagnostic_data()
+            assert data["retry_in_seconds"] == delay
+            assert data["last_failure"]["reason"] == "source_error"
+            assert source.await_count == attempt
+            blocked = await asyncio.gather(*(request() for _ in range(3)))
+            assert all(b"503 Service Unavailable" in r and b"Retry-After:" in r for r in blocked)
+            assert source.await_count == attempt
+            clock[0] += delay + 1
+        assert all(secret not in caplog.text + repr(bridge.diagnostic_data()) for secret in ("secret.invalid", "signed-secret"))
+    finally:
+        await bridge.async_close()
+
+
+async def test_next_viewer_recovers_after_retry_deadline(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("custom_components.qubo_hcp01.media.monotonic", lambda: clock[0])
+    source = LiveStreamUrl("rtsps://example.invalid/new", app_session_id="new-session")
+    get_source = AsyncMock(side_effect=[HomeAssistantError("offline"), source])
+    release = AsyncMock()
+    chunks = [b"\x47" + bytes(187)]
+
+    async def read(size):
+        if chunks:
+            return chunks.pop()
+        await asyncio.sleep(100)
+
+    process = SimpleNamespace(stdout=SimpleNamespace(read=read), returncode=None, terminate=Mock(), wait=AsyncMock(return_value=0))
+    execute = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
+    bridge = HevcBridge("ffmpeg", get_source, release)
+    url = await bridge.async_start()
+    writers = []
+    try:
+        reader, writer = await connect(url)
+        writers.append(writer)
+        assert b"502 Bad Gateway" in await asyncio.wait_for(reader.read(), 2)
+        clock[0] += 6
+        reader, writer = await connect(url)
+        writers.append(writer)
+        assert b"200 OK" in await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
+        assert (await asyncio.wait_for(reader.readexactly(188), 2)).startswith(b"\x47")
+        assert bridge.diagnostic_data()["status"] == "streaming"
+        assert bridge.diagnostic_data()["consecutive_failures"] == 0
+        assert bridge.diagnostic_data()["last_failure"] is None
+        assert get_source.await_count == 2
+        execute.assert_awaited_once()
+    finally:
+        await bridge.async_close()
+        for writer in writers:
+            writer.close()
+            await writer.wait_closed()
+    release.assert_awaited_once_with(source)
