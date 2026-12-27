@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 from qubopy.devices.camera import QuboCamera
-from qubopy.models import DeviceModelInfo, DeviceShadow, LiveStreamUrl
+from qubopy.models import DeviceModelInfo
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.qubo_hcp01.coordinator import QuboCoordinator

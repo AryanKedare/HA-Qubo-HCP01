@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 import json
-from types import SimpleNamespace
 
 import pytest
 from qubopy.client import QuboClient

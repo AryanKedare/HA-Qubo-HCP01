@@ -114,10 +114,6 @@ def _inspect_h264_sample(data: bytes) -> tuple[str, int]:
         return "invalid_video", count
 
 
-def _valid_h264_sample(data: bytes) -> bool:
-    return _inspect_h264_sample(data)[0] == "passed"
-
-
 def _probe_failure_status(stderr: bytes) -> str:
     text = stderr.decode("utf-8", errors="replace").lower()
     for fragments, status in [
@@ -155,21 +151,16 @@ async def async_probe_h264(binary: str, output: str, *, timeout: float = 15) -> 
         return H264ProbeResult(output, "binary_missing")
     except PermissionError:
         return H264ProbeResult(output, "permission_denied")
-    except OSError:
-        return H264ProbeResult(output, "encoder_failed")
     except TimeoutError:
         return H264ProbeResult(output, "timed_out")
+    except OSError:
+        return H264ProbeResult(output, "encoder_failed")
     finally:
         if process is not None and process.returncode is None:
             with suppress(ProcessLookupError):
                 process.kill()
             with suppress(TimeoutError):
                 await asyncio.wait_for(process.wait(), 3)
-
-
-async def async_check_hardware_h264(binary: str, *, timeout: float = 15) -> bool:
-    """Retain the original helper for consumers of the 0.3.4 probe."""
-    return (await async_probe_h264(binary, "pi4", timeout=timeout)).status == "passed"
 
 
 def ffmpeg_arguments(

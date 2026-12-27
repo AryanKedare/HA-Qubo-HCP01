@@ -1,8 +1,8 @@
 # Video and sound over the app's route, 0.5.0
 
-## Owner evidence
+## Background
 
-Cloud RTSP starts were refused with `ERR_STM_003` while the Qubo app kept playing the same camera. The owner asked for the integration to work the way the app does. The camera is on a different network from the test machine.
+Cloud RTSP starts were refused with `ERR_STM_003` while the Qubo app kept playing the same camera. The integration now connects the way the app does. The camera is on a different network from the test machine.
 
 ## App findings (static analysis of 3.3.76)
 
@@ -12,7 +12,7 @@ Cloud RTSP starts were refused with `ERR_STM_003` while the Qubo app kept playin
 - Media is RTP encrypted with AES-128-GCM. The nonce is the 12-byte header and a little-endian rollover count, XORed with the IV. Type 96 is video and type 97 is sound.
 - `endP2pCall` over MQTT and `PUT .../p2p` close a session.
 
-## Live findings (owner's HCP01, 2026-12-26)
+## Live findings (HCP01, 2026-12-26)
 
 - Both qualities are H.265 with 16 kHz mono AAC. High is 2304x1296 at about 15 pictures a second.
 - Video came through the relay. Direct paths failed between these two networks.
@@ -26,7 +26,7 @@ Cloud RTSP starts were refused with `ERR_STM_003` while the Qubo app kept playin
 
 ## Change
 
-- `app_video.py` opens the session, connects, decrypts, and writes MPEG-TS without re-encoding. The existing local bridge shares it between Home Assistant, HomeKit, snapshots and clips. H.264 output still uses FFmpeg.
+- `app_video.py` (since 0.5.1, qubopy's `QuboAppStream`) opens the session, connects, decrypts, and writes MPEG-TS without re-encoding. The existing local bridge shares it between Home Assistant, HomeKit, snapshots and clips. H.264 output still uses FFmpeg.
 - **Video connection** offers automatic (app route, then cloud), app route only, or cloud only. Automatic is the default.
 - The integration uses its own viewer ID, not the phone's.
 - The session is kept for 20 seconds after the last viewer leaves, to stay clear of `ERR_STM_019`. Privacy, unload and shutdown close it at once.
@@ -35,7 +35,7 @@ Cloud RTSP starts were refused with `ERR_STM_003` while the Qubo app kept playin
 
 ## Limits
 
-- The timing fix was developed against synthetic video in Home Assistant's stream engine. The owner later reported 0.5.0 working in their installed Home Assistant. That report did not say which route, quality or output was in use, and no diagnostics were collected.
+- The timing fix was developed against synthetic video in Home Assistant's stream engine. 0.5.0 later worked in an installed Home Assistant. The route, quality and output in use were not recorded, and no diagnostics were collected.
 - Low quality was received from the camera, but not through the shared bridge.
 - If Home Assistant is off for more than about an hour, the saved login may expire and need signing in again.
 - Direct video on the camera's own network has not been tested.

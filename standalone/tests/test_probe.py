@@ -47,7 +47,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         report = json.loads(result.stdout)
         self.assertFalse(report["home_assistant_required"])
         self.assertFalse(report["network_contacted"])
-        self.assertEqual(report["packages"]["qubopy"], "0.3.6")
+        self.assertEqual(report["packages"]["qubopy"], "0.4.0")
 
     def test_saved_session_has_only_the_token_allowlist(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
 
-from custom_components.qubo_hcp01.app_video import AppVideoError, AppVideoFeed  # noqa: E402
+from qubopy import QuboAppStream, QuboStreamError  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +17,6 @@ def app_route_offline(monkeypatch, request):
         return
 
     async def unavailable(self):
-        raise AppVideoError("offline_test")
+        raise QuboStreamError("offline_test")
 
-    monkeypatch.setattr(AppVideoFeed, "async_open", unavailable)
+    monkeypatch.setattr(QuboAppStream, "open", unavailable)

@@ -1,6 +1,6 @@
 # Third-party notices
 
-The integration uses `qubopy==0.3.6` as a separately installed dependency. Its code is not vendored in this integration. The following notice is retained for attribution.
+The integration uses `qubopy==0.4.0` as a separately installed dependency. Its code is not vendored in this integration. The following notice is retained for attribution.
 
 Source: https://github.com/selvakk2k/qubopy
 

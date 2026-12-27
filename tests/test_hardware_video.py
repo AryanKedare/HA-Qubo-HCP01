@@ -33,14 +33,14 @@ def h264_sample(width=1920, height=1080, frames=35):
 
 
 def test_generated_sample_is_decodable_and_wrong_size_or_invalid_data_rejected():
-    assert media._valid_h264_sample(h264_sample())
-    assert not media._valid_h264_sample(h264_sample(2304, 1296))
-    assert not media._valid_h264_sample(b"not a video")
+    assert media._inspect_h264_sample(h264_sample())[0] == "passed"
+    assert media._inspect_h264_sample(h264_sample(2304, 1296))[0] != "passed"
+    assert media._inspect_h264_sample(b"not a video")[0] != "passed"
 
 
 @pytest.mark.parametrize("frames,valid", [(30, False), (31, True), (34, True), (35, True)])
 def test_probe_accepts_a_short_encoder_drain_only_with_later_keyframes(frames, valid):
-    assert media._valid_h264_sample(h264_sample(frames=frames)) is valid
+    assert (media._inspect_h264_sample(h264_sample(frames=frames))[0] == "passed") is valid
 
 
 @pytest.mark.parametrize("options,expected", [
@@ -91,7 +91,7 @@ async def test_encoder_check_requires_a_decodable_1080p_result(monkeypatch, retu
     process = SimpleNamespace(returncode=returncode, communicate=AsyncMock(return_value=(h264_sample() if data == "h264" else b"broken", None)))
     execute = AsyncMock(return_value=process)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
-    assert await media.async_check_hardware_h264("ffmpeg-test") is valid
+    assert ((await media.async_probe_h264("ffmpeg-test", "pi4")).status == "passed") is valid
     args = execute.await_args.args
     assert args[args.index("-i") + 1] == "color=c=black:s=1920x1080:r=15"
     assert "h264_v4l2m2m" in args
@@ -101,7 +101,7 @@ async def test_encoder_check_requires_a_decodable_1080p_result(monkeypatch, retu
 
 async def test_failed_or_missing_binary_leaves_hardware_disabled(monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError))
-    assert not await media.async_check_hardware_h264("missing")
+    assert (await media.async_probe_h264("missing", "pi4")).status != "passed"
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -112,14 +112,14 @@ async def test_probe_timeout_or_cancellation_kills_and_reaps_process(monkeypatch
         await asyncio.Future()
     process = SimpleNamespace(returncode=None, communicate=communicate, kill=Mock(), wait=AsyncMock(return_value=-9))
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
-    task = asyncio.create_task(media.async_check_hardware_h264("ffmpeg-test", timeout=0.01 if not cancel else 10))
+    task = asyncio.create_task(media.async_probe_h264("ffmpeg-test", "pi4", timeout=0.01 if not cancel else 10))
     await started.wait()
     if cancel:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
     else:
-        assert await task is False
+        assert (await task).status == "timed_out"
     process.kill.assert_called_once()
     process.wait.assert_awaited_once()
 
