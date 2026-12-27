@@ -1,6 +1,6 @@
 # Camera controls, local clips, alerts and Apple Home
 
-Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.5.0**, validated offline against HA **2026.12.3**.
+Update with `install-hcp01.sh` from the `master` branch and restart Home Assistant. Existing Qubo HCP01 entries keep their account and selected cameras. This update is version **0.5.1**, validated offline against HA **2026.12.3**.
 
 ## Sign in again
 

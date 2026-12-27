@@ -4,7 +4,7 @@ from typing import Final
 
 from homeassistant.const import Platform
 
-from .video_constants import CONF_HARDWARE_H264, CONF_H264_OUTPUT, VIDEO_OUTPUTS
+from .video_constants import CONF_H264_OUTPUT, VIDEO_OUTPUTS  # noqa: F401
 
 DOMAIN: Final = "qubo_hcp01"
 NAME: Final = "Qubo HCP01"

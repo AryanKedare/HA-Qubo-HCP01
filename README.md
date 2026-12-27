@@ -1,6 +1,6 @@
 # Qubo HCP01 for Home Assistant
 
-An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**, using **qubopy 0.3.6** for account/API operations. Version **0.5.0** plays live video and sound over the same route as the Qubo app, so it no longer depends on the cloud stream that fails with `ERR_STM_003`. Offline validation uses Home Assistant **2026.12.3**.
+An original custom integration for the Qubo HCP01 Cam 360, based on the supplied Qubo 3.3.76 APK and matching ARM64 companion. This is a **beta implementation**, using **qubopy 0.4.0** for account/API operations and the app's video route. Since version **0.5.0** it plays live video and sound over the same route as the Qubo app, so it no longer depends on the cloud stream that fails with `ERR_STM_003`. Offline validation uses Home Assistant **2026.12.3**.
 
 **Test without Home Assistant:** use the [standalone local tester](standalone/README.md). It provides a guided menu, normal email/OTP sign-in, a localhost video preview, state reports, privacy and PTZ commands, and detection polling.
 
@@ -27,13 +27,13 @@ For manual installation:
 4. Choose email/password or phone/SMS OTP sign-in, then select your HCP01 cameras. SMS is requested only after you submit your number in the phone flow.
 5. Open the camera entity to view video. The integration uses Home Assistant's Stream integration for video and thumbnails.
 
-Home Assistant manages `qubopy==0.3.6`, `paho-mqtt>=2.1.0`, `go2rtc-client>=0.4.0` and the FFmpeg/Stream/Media source dependencies. No separate MQTT broker is required. The optional relay client does not install a camera speaker backend.
+Home Assistant manages `qubopy==0.4.0`, `paho-mqtt>=2.1.0`, `go2rtc-client>=0.4.0` and the FFmpeg/Stream/Media source dependencies. No separate MQTT broker is required. The optional relay client does not install a camera speaker backend.
 
 Check [VALIDATION.md](VALIDATION.md) for the exact Home Assistant versions exercised.
 
 ## H.265 / HEVC video
 
-[qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6) reports HCP01 Cam360 3MP video being labeled H.264 by the cloud relay even though its payload is H.265. This can produce audio with a blank picture. The PR was open when reviewed, and changes only the upstream CLI.
+[qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6) reports HCP01 Cam360 3MP video being labeled H.264 by the cloud relay even though its payload is H.265. This can produce audio with a blank picture. It was released in qubopy 0.4.0 and changes only the upstream CLI.
 
 In **Settings → Devices & services → Qubo HCP01 → Configure**, enable **Force H.265/HEVC** for an affected camera. The default stays off. The integration applies the PR's input `-c:v hevc` and output `-copyinkf` options through HA's configured FFmpeg binary and feeds a correctly labeled MPEG-TS stream to HA. It obtains a fresh cloud session on reconnection and releases the previous lease.
 
@@ -41,7 +41,7 @@ The loopback bridge fans out one FFmpeg process and one authenticated cloud sess
 
 **Apple Home / HomeKit Bridge:** For the original HEVC output, leave HomeKit's **Cameras that support native H.264 streams** option unchecked so HomeKit transcodes it. Version **0.3.5** adds a **Video output** menu in Qubo's options: **Original HEVC**, **Efficient software H.264 (1080p/15 FPS)**, or experimental **Pi 4 hardware H.264**. A newly selected H.264 encoder must pass a synthetic encode/decode and late-keyframe test before saving. Select the camera on HomeKit's native H.264 screen only after an H.264 output saves successfully. Existing pairing can be retained; YAML changes are unnecessary. See the [output setup and reversal steps](FEATURES.md#optional-h264-output-for-apple-home), including the frame-rate and source-detail tradeoffs. Hardware failures now report specific reasons; efficient software output provides an option when the Pi encoder is unavailable. CPU improvement and live quality still require testing.
 
-This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration continues to pin the released `qubopy==0.3.6`; the unmerged CLI flag is not assumed to be available in that release.
+This workaround preserves HEVC video and source audio; playback requires an HEVC-capable viewing client. Core installations need a working configured FFmpeg executable. The integration does this itself and does not use the CLI flag.
 
 ## PTZ, person alerts and iCloud recording
 

@@ -1,10 +1,16 @@
 # Offline validation
 
+## App route from qubopy 0.4.0 (0.5.1)
+
+The full local suite passed **400 integration tests** against HA 2026.12.3 and the released qubopy 0.4.0, on Python 3.14.0 (HA's declared minimum version check was bypassed); **13 HA-free standalone tests** also passed. The integration's own copy of the app route is gone. Its protocol tests now live in qubopy; the tests kept here play qubopy's stream through the local bridge, FFmpeg and HA's own stream engine.
+
+New cases cover loading the video packages before a stream opens, clearing old packet counts after a failed attempt, and reporting an H.264 check that timed out as `timed_out` instead of `encoder_failed`. This version has not been run against a camera. [Findings and limits](evidence/app-video-route-0.5.0.md).
+
 ## Video and sound over the app's route (0.5.0)
 
 The full local suite passed **423 integration tests** against HA 2026.12.3 on Python 3.14.0 (HA's declared minimum version check was bypassed); **13 HA-free standalone tests** also passed. New cases use a local fake cloud, relay and camera, and play both the original and software H.264 outputs in HA's own stream engine.
 
-This version was also run against the owner's camera, outside an installed Home Assistant: 330 seconds of high quality video with sound to two viewers, the software H.264 output, and reopening after 3 seconds. Rewriting one setting with its existing value was accepted ten times out of ten. Pan/tilt, privacy and restart were not sent. The live video failed in HA's stream engine until its timing option was changed; that fix was tested with synthetic video. The owner then reported this version working in their installed Home Assistant; no diagnostics were collected. [Findings and limits](evidence/app-video-route-0.5.0.md).
+This version was also run against a real HCP01, outside an installed Home Assistant: 330 seconds of high quality video with sound to two viewers, the software H.264 output, and reopening after 3 seconds. Rewriting one setting with its existing value was accepted ten times out of ten. Pan/tilt, privacy and restart were not sent. The live video failed in HA's stream engine until its timing option was changed; that fix was tested with synthetic video. It then worked in an installed Home Assistant; no diagnostics were collected. [Findings and limits](evidence/app-video-route-0.5.0.md).
 
 ## Stream release through v1 and viewer report (0.4.8)
 

@@ -24,7 +24,6 @@ import tempfile
 import threading
 import time
 from types import ModuleType, SimpleNamespace
-from typing import Any
 from uuid import uuid4
 import webbrowser
 

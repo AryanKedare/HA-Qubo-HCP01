@@ -13,7 +13,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: QuboCon
     listener = getattr(coordinator, "detection_listener", None)
     media = getattr(coordinator, "media", None)
     return {
-        "integration_version": "0.5.0",
+        "integration_version": "0.5.1",
         "video_route": entry.options.get(CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE),
         "force_hevc": entry.options.get(CONF_FORCE_HEVC, False),
         "hardware_h264": video_output_mode(entry.options) == "pi4",

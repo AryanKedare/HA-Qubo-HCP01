@@ -1,11 +1,13 @@
-"""The app video route against a local fake cloud, relay and camera."""
+"""qubopy's app stream behind the local bridge, HA's stream engine and the coordinator."""
 
 import asyncio
 from fractions import Fraction
 import io
-import json
 import os
+from pathlib import Path
 import struct
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import urlsplit
@@ -14,13 +16,11 @@ import av
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from homeassistant.exceptions import HomeAssistantError
 import pytest
-from qubopy.exceptions import QuboAuthError, QuboCommandError
+from qubopy import QuboAppStream, app_stream
+from qubopy.app_stream import Decryptor, build_message, parse_message
+from qubopy.exceptions import QuboAuthError, QuboCommandError, QuboStreamError
 from qubopy.models import LiveStreamUrl
 
-from custom_components.qubo_hcp01 import app_video
-from custom_components.qubo_hcp01.app_video import (
-    AppVideoError, AppVideoFeed, Decryptor, Depacketizer, audio_frames, build_message, parse_candidates, parse_message,
-)
 from custom_components.qubo_hcp01.media import HevcBridge, ffmpeg_arguments
 from test_coordinator import co  # noqa: F401  (shared fixture)
 
@@ -155,8 +155,8 @@ class Listener:
 @pytest.fixture
 async def setup(monkeypatch):
     """Return a function that starts the fake camera and builds a feed."""
-    monkeypatch.setattr(app_video, "_CallListener", Listener)
-    monkeypatch.setattr(app_video, "_RETRY_DELAY", 0.01)
+    monkeypatch.setattr(app_stream, "_CallListener", Listener)
+    monkeypatch.setattr(app_stream, "_RETRY_DELAY", 0.01)
     monkeypatch.setattr(Listener, "subscribed", True)
     opened = []
 
@@ -180,9 +180,7 @@ async def setup(monkeypatch):
         client = SimpleNamespace(
             auth=SimpleNamespace(device_id="ha-login"), sp_id="SP", request=AsyncMock(side_effect=request),
         )
-        feed = AppVideoFeed(
-            client, SimpleNamespace(device_id="cam", unit_id="unit"), quality="high", app_id="phone",
-        )
+        feed = QuboAppStream(client, "unit", "cam", mobile_uuid="phone")
         return SimpleNamespace(feed=feed, client=client, requests=requests, camera=camera)
 
     yield build
@@ -222,17 +220,16 @@ def decode(data):
 
 async def test_relayed_picture_and_sound_become_playable_mpegts(setup, pictures, sound):
     env = await setup(packets(pictures, sound))
-    await env.feed.async_open()
+    await env.feed.open()
     codecs, counts, times = decode(await collect(env.feed))
     assert codecs == ["hevc", "aac"]
     assert counts["video"] >= 28 and counts["audio"] >= 25
     assert abs(times["video"][0] - times["audio"][0]) < 0.1
     # The uneven stamps are smoothed to each frame's real 64 ms length.
     assert all(abs(b - a - 0.064) < 0.001 for a, b in zip(times["audio"], times["audio"][1:]))
-    info = env.feed.diagnostic_data()
+    info = env.feed.stats
     assert info["path"] == "relay" and info["codec"] == "hevc" and info["has_sound"]
     assert info["undecrypted_packets"] == info["lost_video_packets"] == 0
-    assert env.feed.hevc is True
 
     call = next(body for _, path, _, body in env.requests if path.endswith("/p2pCall"))
     assert call["mobileUUID"] == "phone" and call["srcDeviceId"] == "ha-login"
@@ -241,8 +238,8 @@ async def test_relayed_picture_and_sound_become_playable_mpegts(setup, pictures,
     # A viewer ID of its own must not replace the phone's live view.
     assert env.requests[0][2:] == ({"isPTT": "false"}, {"userAppID": "ha-login_cam"})
 
-    await env.feed.async_close()
-    await env.feed.async_close()
+    await env.feed.close()
+    await env.feed.close()
     assert Listener.current.commands == [("cam", "p2pStreaming", "endP2pCall", {"sessionId": "session-1"})]
     assert Listener.current.stopped
     released = [body for method, _, _, body in env.requests if method == "PUT"]
@@ -251,159 +248,13 @@ async def test_relayed_picture_and_sound_become_playable_mpegts(setup, pictures,
     assert all(secret not in repr(info) for secret in ("127.0.0.1", "session-1", KEY.hex()))
 
 
-async def test_a_camera_without_sound_still_plays(setup, pictures, sound, monkeypatch):
-    monkeypatch.setattr(app_video, "_SOUND_GRACE", 0.05)
-    env = await setup(packets(pictures, sound, with_sound=False))
-    await env.feed.async_open()
-    codecs, counts, _ = decode(await collect(env.feed))
-    assert codecs == ["hevc"] and counts["video"] >= 25
-    assert not env.feed.diagnostic_data()["has_sound"]
-    await env.feed.async_close()
-
-
 async def test_a_viewer_can_join_after_the_start(setup, pictures, sound):
     env = await setup(packets(pictures, sound))
-    await env.feed.async_open()
+    await env.feed.open()
     await env.feed.read()
     codecs, counts, _ = decode(await collect(env.feed))
     assert sorted(codecs) == ["aac", "hevc"] and counts["video"] > 0
-    await env.feed.async_close()
-
-
-async def test_a_lost_packet_drops_one_picture_not_the_stream(setup, pictures, sound):
-    # The last video packet of a keyframe in the middle of the stream.
-    media = list(packets(pictures, sound))
-    video = [index for index, item in enumerate(media) if item[1] & 0x7F == 96]
-    del media[video[len(video) // 2]]
-    env = await setup(media)
-    await env.feed.async_open()
-    _, counts, times = decode(await collect(env.feed, 1.5))
-    assert env.feed.diagnostic_data()["lost_video_packets"] == 1
-    assert len(times["video"]) >= len(pictures) - 2 and counts["video"] >= 20
-    await env.feed.async_close()
-
-
-async def test_viewer_limit_is_reported_after_a_few_tries_without_calling(setup):
-    env = await setup()
-    env.client.request.side_effect = QuboCommandError(
-        "HTTP 400: ERR_STM_019 - P2P session limit reached on POST https://x/secret"
-    )
-    with pytest.raises(AppVideoError) as error:
-        await env.feed.async_open()
-    assert error.value.reason == "viewer_limit" and "secret" not in str(error.value)
-    assert env.client.request.await_count == 3
-    assert Listener.current.commands == [] and Listener.current.stopped
-
-
-async def test_intermittent_server_errors_are_retried(setup, pictures, sound):
-    env = await setup(packets(pictures, sound))
-    answer, failures = env.client.request.side_effect, iter([True, True, False, True])
-
-    async def flaky(*args, **kwargs):
-        if next(failures, False):
-            raise QuboCommandError("HTTP 404: ERR_UNKNOWN_001 - Unable to process your request")
-        return await answer(*args, **kwargs)
-
-    env.client.request.side_effect = flaky
-    await env.feed.async_open()
-    await env.feed.async_close()
-
-
-@pytest.mark.parametrize("silent, reason", [(True, "no_connection"), (False, "no_video")])
-async def test_a_camera_that_never_plays_is_hung_up(setup, monkeypatch, silent, reason):
-    monkeypatch.setattr(app_video, "OPEN_TIMEOUT", 0.5)
-    env = await setup()
-    env.camera.silent = silent
-    with pytest.raises(AppVideoError) as error:
-        await env.feed.async_open()
-    assert error.value.reason == reason and env.camera.checks
-    assert Listener.current.commands and env.requests[-1][0] == "PUT"
-
-
-async def test_open_session_is_released_when_messages_are_unavailable(setup, monkeypatch):
-    monkeypatch.setattr(Listener, "subscribed", False)
-    env = await setup()
-    with pytest.raises(AppVideoError) as error:
-        await env.feed.async_open()
-    assert error.value.reason == "messages_unavailable"
-    assert [method for method, *_ in env.requests] == ["POST", "PUT"]
-
-
-async def test_only_replies_to_this_session_are_accepted(setup):
-    env = await setup()
-    env.camera.silent = True
-    task = asyncio.create_task(env.feed.async_open())
-    while not env.camera.checks:
-        await asyncio.sleep(0.01)
-
-    def event(name, session):
-        offer = json.dumps([{"host": "192.0.2.5:4000", "protocol": "UDP"}])
-        return {"events": {name: {"sessionId": session, "offerResponse": offer}}}
-
-    Listener.current.on_message(event("p2pCallCancelled", "a-phone"))
-    assert ("192.0.2.5", 4000) not in env.feed._link._remotes and env.feed._refusal is None
-    Listener.current.on_message(event("p2pCallStarted", "session-1"))
-    assert ("192.0.2.5", 4000) in env.feed._link._remotes
-    Listener.current.on_message(event("p2pMaxLimitError", "session-1"))
-    with pytest.raises(AppVideoError, match="viewer_limit"):
-        await task
-
-
-async def test_reading_ends_when_the_camera_stops(setup, pictures, sound, monkeypatch):
-    monkeypatch.setattr(app_video, "_STALL_TIMEOUT", 0.3)
-    env = await setup(packets(pictures, sound))
-    await env.feed.async_open()
-    async with asyncio.timeout(5):
-        while await env.feed.read():
-            pass
-    await env.feed.async_close()
-
-
-def test_messages_need_a_valid_signature():
-    message = build_message(0x0001, b"abcdefghijkl", KEY, (0x7002,))
-    assert parse_message(message, KEY) == (0x0001, b"abcdefghijkl", {0x7002})
-    assert parse_message(message, IV) is None
-    assert parse_message(message[:-1] + bytes([message[-1] ^ 1]), KEY) is None
-    assert parse_message(bytes(8), KEY) is None
-
-
-@pytest.mark.parametrize("value", [
-    None, "not json", "{}", 5, [1], [{"host": "camera.local:80"}], [{"host": "1.2.3.4:0"}],
-    [{"host": "1.2.3.4:5", "protocol": "TCP"}],
-])
-def test_unusable_camera_addresses_are_ignored(value):
-    assert parse_candidates(value) == []
-
-
-def test_decryption_rejects_altered_packets_and_survives_rollover():
-    decryptor = Decryptor(KEY, IV)
-    assert decryptor.open(rtp(96, 65535, 0, b"first"))[0] == 65535
-    assert decryptor.open(rtp(96, 65536, 0, b"next"))[::3] == (65536, b"next")
-    assert decryptor.open(rtp(96, 65534, 0, b"late"))[0] == 65534
-    altered = bytearray(rtp(96, 65537, 0, b"altered"))
-    altered[-1] ^= 1
-    assert decryptor.open(bytes(altered)) is None
-
-
-def test_headers_marked_as_pictures_are_put_before_keyframes():
-    frames, headers = Depacketizer(), [bytes([kind << 1, 1, kind]) for kind in (32, 33, 34)]
-    frames.hevc = True
-    keyframe, picture = bytes([19 << 1, 1, 9]), bytes([1 << 1, 1, 8])
-    out = []
-    for seq, unit in enumerate([keyframe, *headers, keyframe, picture, keyframe]):
-        out += frames.push(seq, True, seq, unit)
-    joined = b"".join(START + unit for unit in headers)
-    # Nothing can start at a keyframe whose headers have not arrived.
-    assert [item[1] for item in out] == [False, True, False, True]
-    assert out[1][2] == out[3][2] == joined + START + keyframe
-    assert out[2][2] == START + picture
-
-
-@pytest.mark.parametrize("payload", [
-    b"", b"\x00\x10\x00", b"\x00\x10\xff\xff\xff\xf1", b"\x00\x10\x00\x50" + bytes(10), b"\xff\xff" + bytes(4),
-])
-def test_unusable_sound_packets_are_ignored(payload):
-    assert audio_frames(payload) == []
+    await env.feed.close()
 
 
 # The shared local bridge
@@ -473,7 +324,7 @@ async def test_h264_output_converts_the_app_route(setup, pictures, sound):
     import imageio_ffmpeg
 
     env = await setup(packets(pictures, sound))
-    await env.feed.async_open()
+    await env.feed.open()
     chunks = [await collect(env.feed), b""]
     source = SimpleNamespace(read=AsyncMock(side_effect=chunks))
     bridge = HevcBridge(
@@ -491,7 +342,7 @@ async def test_h264_output_converts_the_app_route(setup, pictures, sound):
         assert codecs == ["h264", "aac"] and counts["video"] > 20 and counts["audio"] > 20
     finally:
         await bridge.async_close()
-        await env.feed.async_close()
+        await env.feed.close()
 
 
 @pytest.mark.parametrize("output_mode, codec", [("original", "hevc"), ("software", "h264")])
@@ -511,7 +362,7 @@ async def test_home_assistant_stream_plays_the_app_route(pictures, sound, tmp_pa
         return QuboCloudCamera(coordinator, "cam").stream_options
 
     assert options("cloud")["use_wallclock_as_timestamps"] and options("auto") == options("app")
-    link = app_video.CameraLink(KEY, IV)
+    link = app_stream.CameraLink(KEY, IV)
 
     async def play():
         for index, packet in enumerate(packets(pictures[:25] * 5, sound * 4)):
@@ -554,8 +405,8 @@ async def test_home_assistant_stream_plays_the_app_route(pictures, sound, tmp_pa
 def route(co, monkeypatch):  # noqa: F811
     """Replace only the network parts of the feed."""
     opened, closed = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(AppVideoFeed, "async_open", lambda self: opened())
-    monkeypatch.setattr(AppVideoFeed, "async_close", lambda self: closed(self))
+    monkeypatch.setattr(QuboAppStream, "open", lambda self: opened())
+    monkeypatch.setattr(QuboAppStream, "close", lambda self: closed(self))
     return SimpleNamespace(co=co, opened=opened, closed=closed)
 
 
@@ -563,7 +414,7 @@ async def test_app_route_is_used_before_the_cloud_stream(route):
     co = route.co
     co.stream_user_app_ids = {"cam": "phone_cam"}
     feed = await co.async_stream_source("cam")
-    assert isinstance(feed, AppVideoFeed) and feed._app_id == "phone"
+    assert isinstance(feed, QuboAppStream) and feed._mobile_uuid == "phone"
     co.devices["cam"].start_stream.assert_not_awaited()
     assert co.stream_diagnostics["cam"]["status"] == "ready" and co.stream_diagnostics["cam"]["route"] == "app"
     assert co.stream_is_hevc("cam") is True
@@ -584,12 +435,25 @@ async def test_controls_are_not_blocked_while_video_connects(route):
 
 async def test_automatic_route_falls_back_to_the_cloud_stream(route):
     co = route.co
-    route.opened.side_effect = AppVideoError("no_connection")
+    route.opened.side_effect = QuboStreamError("no_connection")
     assert isinstance(await co.async_stream_source("cam"), LiveStreamUrl)
     info = co.stream_diagnostics["cam"]
     assert info["route"] == "cloud" and info["status"] == "ready"
     assert info["app_route"]["last_error"] == "no_connection"
     assert co.stream_is_hevc("cam") is None and co._app_feeds == {}
+
+
+async def test_a_failed_attempt_does_not_show_the_last_sessions_counts(route, monkeypatch):
+    co = route.co
+    stats = {"path": "relay", "codec": "h264", "video_packets": 9}
+    monkeypatch.setattr(QuboAppStream, "stats", property(lambda self: stats))
+    await co.async_stream_source("cam")
+    assert co.stream_diagnostics["cam"]["app_route"]["video_packets"] == 9
+    stats = {}
+    route.opened.side_effect = QuboStreamError("no_connection")
+    await co.async_stream_source("cam")
+    info = co.stream_diagnostics["cam"]["app_route"]
+    assert info == {"status": "failed", "attempts": 2, "last_error": "no_connection", "codec": "h264"}
 
 
 async def test_app_only_route_never_opens_a_cloud_stream(route):
@@ -664,3 +528,14 @@ def test_recordings_are_tagged_with_the_real_codec():
     assert camera.source_is_hevc and not camera.force_hevc
     camera.coordinator.stream_is_hevc.return_value = None
     assert not camera.source_is_hevc
+
+
+def test_video_packages_load_with_the_integration_not_with_a_stream():
+    """Loading PyAV takes long enough to stall Home Assistant's event loop."""
+    code = (
+        "import sys, custom_components.qubo_hcp01.coordinator\n"
+        "names = 'av', 'cryptography.hazmat.primitives.ciphers.aead', 'paho.mqtt.client'\n"
+        "sys.exit(not all(name in sys.modules for name in names))"
+    )
+    root = Path(__file__).resolve().parents[1]
+    assert subprocess.run([sys.executable, "-c", code], cwd=root, timeout=60).returncode == 0

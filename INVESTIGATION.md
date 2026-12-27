@@ -35,7 +35,7 @@ Public provenance is summarized in `evidence/provenance.json`. Complete canonica
 | `APK-DEX-001`–`008` | Manual manifest/resource/DEX anchors in `evidence/dex-protocol.json` and `evidence/dex-findings.md`. |
 | `APK-NATIVE-*` | Manual native request-construction findings in `evidence/native-protocol.json` and `evidence/native-findings.md`. |
 | Command route trace | Raw DEX anchors in `evidence/dex-command-endpoint-xrefs.json`. |
-| Community library | Pinned dependency `qubopy==0.3.6`; the six inspected implementation files match the installed PyPI package. Comparison hashes are preserved in `evidence/library-source-comparison.json`. |
+| Community library | Pinned dependency `qubopy==0.4.0`. The six files inspected in 0.3.6 matched its PyPI package; in 0.4.0 only the CLI, the app stream and its constant, error and camera method changed. Comparison hashes are preserved in `evidence/library-source-comparison.json`. |
 
 REA archive inspection is bounded inventory, not runtime or format-specific execution evidence. Manual method indices, code offsets, instruction words, resource locations and binary digests are retained in the detailed records.
 
@@ -114,7 +114,7 @@ The DEX interface declares a GET OOI feed under `/control-monitor/api/v1/sp/{sp}
 
 ## External client behavior and design choices
 
-The MIT-licensed [qubopy 0.3.6](https://pypi.org/project/qubopy/0.3.6/) supplies async account authentication, token renewal, discovery, reported-shadow access and cloud stream creation. It is an alpha community client. Its source uses the Qubo TLS REST gateway and returns live URLs with session metadata. These are observed library behaviors, not observed cloud acceptance for this HCP01. [Pinned client source](https://github.com/selvakk2k/qubopy/tree/70f7a993bde3b6713e52b0d46fd866af10025310)
+The MIT-licensed [qubopy](https://pypi.org/project/qubopy/), inspected here at 0.3.6, supplies async account authentication, token renewal, discovery, reported-shadow access and cloud stream creation. It is an alpha community client. Its source uses the Qubo TLS REST gateway and returns live URLs with session metadata. These are observed library behaviors, not observed cloud acceptance for this HCP01. [Pinned client source](https://github.com/selvakk2k/qubopy/tree/70f7a993bde3b6713e52b0d46fd866af10025310)
 
 The integration uses HA's shared HTTP session, a stable per-entry login UUID, account-identity checks, token persistence and reauthentication. It stores no password or OTP. Availability is based on successful reported-state reads rather than the library's default `is_online=True`. Empty/malformed shadows remain unavailable. Settings are not applied optimistically.
 
@@ -157,7 +157,7 @@ The next useful evidence is the integration's sanitized HA diagnostics, exact HA
 
 Reviewed [qubopy PR #6](https://github.com/selvakk2k/qubopy/pull/6), head `e5907ff7d0ac985a9422639b866fc7f486c3e28e`. It was open at review time and changes the upstream CLI, not its released Python camera API. The author reports HCP01 3MP HEVC mislabeled as H.264 in relay SDP, causing video loss during stream copy.
 
-The integration adds an opt-in Force HEVC option. Its loopback bridge invokes HA's configured FFmpeg binary with `-c:v hevc` before `-i` and `-copyinkf` after the stream-copy options. It preserves source video/audio, fans out a shared producer to multiple local consumers, obtains a fresh cloud session per producer, bounds stalls and releases the exact owned session on exit. The released `qubopy==0.3.6` pin remains valid because this implementation does not call the unreleased CLI flag.
+The integration adds an opt-in Force HEVC option. Its loopback bridge invokes HA's configured FFmpeg binary with `-c:v hevc` before `-i` and `-copyinkf` after the stream-copy options. It preserves source video/audio, fans out a shared producer to multiple local consumers, obtains a fresh cloud session per producer, bounds stalls and releases the exact owned session on exit. It does not use the CLI flag that qubopy 0.4.0 added for the same purpose.
 
 The standalone preview also accepts `--force-hevc` and an optional `--ffmpeg` binary path. The default preview uses its existing PyAV path. The user reported the standalone tester working, without an itemized feature checklist. The HEVC path has offline protocol/transport coverage, but its hardware result is not claimed here.
 

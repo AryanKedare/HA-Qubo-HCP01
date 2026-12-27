@@ -9,19 +9,22 @@ from datetime import timedelta
 import logging
 import re
 from time import monotonic
-from typing import Any
 from urllib.parse import urlsplit
 
-from qubopy import QuboClient
+# qubopy imports these only when a stream opens, which would block the event
+# loop. Home Assistant loads this module in a worker thread instead.
+import av  # noqa: F401
+import cryptography.hazmat.primitives.ciphers.aead  # noqa: F401
+import paho.mqtt.client  # noqa: F401
+from qubopy import QuboAppStream, QuboClient
 from qubopy.devices.camera import QuboCamera
-from qubopy.exceptions import QuboAuthError, QuboError
+from qubopy.exceptions import QuboAuthError, QuboError, QuboStreamError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .app_video import AppVideoError, AppVideoFeed
 from .auth import async_persist_tokens
 from .api import (
     async_fetch_event_history, async_fetch_stream_users, async_reboot_camera, async_stop_stream,
@@ -95,7 +98,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         self._stream_unreleased: dict[str, set[str]] = {}
         self._stream_cleanup_after: dict[str, float] = {}
         self._stream_tasks: set[asyncio.Task] = set()
-        self._app_feeds: dict[str, AppVideoFeed] = {}
+        self._app_feeds: dict[str, QuboAppStream] = {}
         self._app_locks: dict[str, asyncio.Lock] = {}
         self._detection_trackers: dict[str, DetectionTracker] = {}
         self.events_available: dict[str, bool] = {}
@@ -247,7 +250,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                 async with asyncio.timeout(30):
                     await async_write_attribute(self.client, self.devices[device_id], service, attribute, value)
                     self.last_control_error = None
-            except QuboAuthError as err:
+            except QuboAuthError:
                 self.last_control_error = {"operation": "attribute", "service": service, "attribute": attribute, "error": "authentication_required"}
                 self.entry.async_start_reauth(self.hass)
                 raise HomeAssistantError("Qubo sign-in is required") from None
@@ -286,7 +289,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                     else:
                         await async_reboot_camera(self.client, device)
                     self.last_control_error = None
-            except QuboAuthError as err:
+            except QuboAuthError:
                 self.last_control_error = {"operation": "command", "command": command, "error": "authentication_required"}
                 self.entry.async_start_reauth(self.hass)
                 raise HomeAssistantError("Qubo sign-in is required") from None
@@ -306,7 +309,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         task.add_done_callback(self._stream_tasks.discard)
         return task
 
-    async def async_stream_source(self, device_id: str) -> str | AppVideoFeed | None:
+    async def async_stream_source(self, device_id: str) -> str | QuboAppStream | None:
         """Open the app route or mint a cloud URL when HA's shared stream starts.
 
         A viewer can leave while Qubo is still answering. The request then runs
@@ -326,7 +329,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         if not task.cancelled() and task.exception() is None and task.result():
             await self.async_release_stream(device_id, task.result())
 
-    async def _async_open_app_video(self, device_id: str, info: dict) -> AppVideoFeed | None:
+    async def _async_open_app_video(self, device_id: str, info: dict) -> QuboAppStream | None:
         """Connect as the Qubo app does; None when this route is unavailable.
 
         The controls lock is not held, so the camera can be moved meanwhile.
@@ -336,18 +339,22 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             if self._closed:
                 return None
             await self._async_close_app_video(device_id)
+            # Drop the last session's counts, but keep its codec until video starts.
+            for key in result.keys() - {"attempts", "codec", "last_error", "status"}:
+                del result[key]
             result["attempts"] += 1
             result["status"] = "starting"
             app_id = self.stream_user_app_ids.get(device_id)
-            feed = AppVideoFeed(
-                self.client, self.devices[device_id],
+            camera = self.devices[device_id]
+            feed = QuboAppStream(
+                self.client, camera.unit_id, camera.device_id,
                 quality=self.entry.options.get(CONF_QUALITY, "high"),
-                app_id=app_id.removesuffix(f"_{device_id}") if app_id else None,
+                mobile_uuid=app_id.removesuffix(f"_{device_id}") if app_id else None,
             )
             reason = None
             try:
-                await feed.async_open()
-            except AppVideoError as err:
+                await feed.open()
+            except QuboStreamError as err:
                 reason = err.reason
             except QuboAuthError:
                 result.update(status="failed", last_error="authentication_required")
@@ -358,7 +365,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
                 # Never surface a vendor message; it can contain account IDs.
                 reason = type(err).__name__
             finally:
-                result.update(feed.diagnostic_data())
+                result.update(feed.stats)
                 with suppress(QuboAuthError):
                     async_persist_tokens(self.hass, self.entry, self.client.auth)
             if reason is not None:
@@ -368,7 +375,7 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             result.update(status="ready", last_error=None)
             return feed
 
-    async def _async_close_app_video(self, device_id: str, feed: AppVideoFeed | None = None) -> None:
+    async def _async_close_app_video(self, device_id: str, feed: QuboAppStream | None = None) -> None:
         """Hang up one app-route session, or whichever this camera still has."""
         current = self._app_feeds.get(device_id)
         if (feed := feed or current) is None:
@@ -376,15 +383,15 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         if feed is current:
             self._app_feeds.pop(device_id, None)
         if route := self.stream_diagnostics.get(device_id, {}).get("app_route"):
-            route.update(feed.diagnostic_data())
+            route.update(feed.stats)
             if route["status"] == "ready" and feed is current:
                 route["status"] = "closed"
-        await feed.async_close()
+        await feed.close()
 
     def app_route_data(self, device_id: str) -> dict:
         """Current packet counts, without addresses or session details."""
         feed = self._app_feeds.get(device_id)
-        return feed.diagnostic_data() if feed is not None else {}
+        return feed.stats if feed is not None else {}
 
     def stream_is_hevc(self, device_id: str) -> bool | None:
         """The app route's real codec; None when the cloud route is in use."""
@@ -392,11 +399,11 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
         if self.entry.options.get(CONF_VIDEO_ROUTE, DEFAULT_VIDEO_ROUTE) == "cloud" or info.get("route") == "cloud":
             return None
         feed = self._app_feeds.get(device_id)
-        codec = feed.diagnostic_data().get("codec") if feed is not None else None
+        codec = feed.stats.get("codec") if feed is not None else None
         # HCP01 sends H.265 here; assume it until the first stream shows.
         return (codec or info.get("app_route", {}).get("codec") or "hevc") == "hevc"
 
-    async def _async_open_stream(self, device_id: str) -> str | AppVideoFeed | None:
+    async def _async_open_stream(self, device_id: str) -> str | QuboAppStream | None:
         info = self.stream_diagnostics.setdefault(device_id, {
             "status": "not_requested", "start_attempts": 0, "last_error": None,
         })
@@ -536,9 +543,9 @@ class QuboCoordinator(DataUpdateCoordinator[dict[str, CameraState]]):
             status = re.search(r"\bHTTP\s+([1-5]\d{2})\b", str(err))
             return {"error": type(err).__name__, "http_status": int(status[1]) if status else None, "vendor_code": stream_error_code(err)}
 
-    async def async_release_stream(self, device_id: str, source: str | AppVideoFeed) -> None:
+    async def async_release_stream(self, device_id: str, source: str | QuboAppStream) -> None:
         """Release the exact session owned by a finished bridge connection."""
-        if isinstance(source, AppVideoFeed):
+        if isinstance(source, QuboAppStream):
             await asyncio.shield(self._track_stream_task(self._async_close_app_video(device_id, source)))
             return
         session_id = getattr(source, "app_session_id", None)

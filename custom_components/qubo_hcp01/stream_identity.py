@@ -24,9 +24,3 @@ def stream_user_app_ids(
     identities = {f"{candidate}_{camera.device_id}" for candidate in candidates}
     own = f"{login_device_id}_{camera.device_id}" if login_device_id else None
     return tuple(sorted(identities, key=lambda value: (value != preferred, value != own, value)))
-
-
-def stream_user_app_id(devices: list[Any], camera: Any) -> str | None:
-    """Keep the shared tester API while supporting multiple registered apps."""
-    identities = stream_user_app_ids(devices, camera)
-    return identities[0] if identities else None
